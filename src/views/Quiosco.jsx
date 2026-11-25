@@ -123,6 +123,9 @@ export default function Quiosco() {
   const [metodoPago, setMetodoPago] = useState('Pago Movil');
   const [facturando, setFacturando] = useState(false);
   const [ultimaFactura, setUltimaFactura] = useState(null);
+  const [analizandoImagen, setAnalizandoImagen] = useState(false);
+  const [resultadoCapture, setResultadoCapture] = useState(null);
+  const fileCaptureRef = useRef(null);
 
   // Cargar voces disponibles priorizando español latino (es-VE / es-CO / es-419 / es-MX)
   useEffect(() => {
@@ -391,11 +394,26 @@ export default function Quiosco() {
       const nro = res.numero_factura || res.documento?.numero_factura || 'emitida';
       const fallbackTotal = itemsActivos.reduce((acc, i) => acc + Number(i.precio_venta_usd) * Number(i.cantidad), 0);
       const totalEmitido = Number(res.total_final_usd ?? res.venta?.total_final_usd ?? fallbackTotal);
+
+      // Enviar orden automática al Almacenista en tiempo real (Socket.IO)
+      api.quiosco.crearDespacho({
+        numero_factura: nro,
+        cliente_nombre: nombreFinal,
+        cliente_rif: rifFinal,
+        metodo_pago: pagoFinal,
+        total_usd: totalEmitido,
+        items: itemsActivos.map(i => ({
+          id_producto: i.id,
+          nombre_producto: i.nombre_producto,
+          cantidad: Number(i.cantidad),
+        })),
+      }).catch(() => {});
+
       // En voz NO mencionar series largas de factura/control; solo mostrarlas en pantalla
-      const msgVoz = `¡Listo! Ya te emití tu factura por $${totalEmitido.toFixed(2)} por ${pagoFinal}. Puedes pasar a retirar tu pedido.`;
+      const msgVoz = `¡Listo! Ya te emití tu factura por $${totalEmitido.toFixed(2)} por ${pagoFinal} y avisé a almacén. Puedes pasar a retirar tu pedido.`;
       setMensajes(prev => [...prev, { role: 'assistant', content: `${msgVoz} (${nro})` }]);
       hablar(msgVoz);
-      toast.success(`Factura ${nro} emitida con éxito`);
+      toast.success(`Factura ${nro} emitida y enviada a Almacén`);
     } catch (err) {
       toast.error(err.message || 'Error al emitir la factura');
     } finally {
@@ -463,9 +481,83 @@ export default function Quiosco() {
     toast.success('Empezamos un pedido nuevo');
   }, []);
 
+  // Capturar fotograma HD de la cámara para muestras o captures
+  const capturarFrameCamara = useCallback(() => {
+    const video = videoRef.current;
+    if (!video || video.readyState < 2) return null;
+    const temp = document.createElement('canvas');
+    temp.width = video.videoWidth || 640;
+    temp.height = video.videoHeight || 480;
+    const ctx = temp.getContext('2d');
+    ctx.drawImage(video, 0, 0, temp.width, temp.height);
+    return temp.toDataURL('image/jpeg', 0.85);
+  }, []);
+
+  const escanearMuestra = useCallback(async (pregunta = '¿Qué pieza o producto es este?') => {
+    if (analizandoImagen) return;
+    const img = capturarFrameCamara();
+    if (!img) {
+      toast.error('Activa la cámara para escanear una muestra.');
+      return;
+    }
+    setAnalizandoImagen(true);
+    setMensajes(prev => [...prev, { role: 'user', content: '🔍 [Mostró muestra a la cámara]' }]);
+    try {
+      const resp = await api.quiosco.analizarMuestra({ imagenBase64: img, pregunta });
+      if (Array.isArray(resp.productos_sugeridos)) {
+        setProductosSugeridos(resp.productos_sugeridos);
+      }
+      setEtapaAida('INTERES');
+      setMensajes(prev => [...prev, { role: 'assistant', content: resp.respuesta }]);
+      hablar(resp.respuesta);
+      toast.success(`Detectado: ${resp.objeto}`);
+    } catch (err) {
+      toast.error(err.message || 'No se pudo analizar la muestra');
+    } finally {
+      setAnalizandoImagen(false);
+    }
+  }, [analizandoImagen, capturarFrameCamara, hablar]);
+
+  const validarCapturePago = useCallback(async (imagenBase64Override = null) => {
+    if (analizandoImagen) return;
+    const img = imagenBase64Override || capturarFrameCamara();
+    if (!img) {
+      toast.error('Activa la cámara o sube una foto del comprobante.');
+      return;
+    }
+    setAnalizandoImagen(true);
+    setMensajes(prev => [...prev, { role: 'user', content: '📲 [Mostró capture de pago]' }]);
+    try {
+      const totalUsdCalc = carrito.reduce((acc, i) => acc + Number(i.precio_venta_usd) * i.cantidad, 0);
+      const totalVesCalc = totalUsdCalc * tasaBCV;
+      const resp = await api.quiosco.validarCapture({
+        imagenBase64: img,
+        montoEsperadoUsd: totalUsdCalc,
+        montoEsperadoVes: totalVesCalc,
+      });
+      setResultadoCapture(resp);
+      if (resp.datos?.metodo && METODOS_PAGO.includes(resp.datos.metodo)) {
+        setMetodoPago(resp.datos.metodo);
+      }
+      setEtapaAida('ACCION');
+      setMensajes(prev => [...prev, { role: 'assistant', content: resp.respuesta }]);
+      hablar(resp.respuesta);
+    } catch (err) {
+      toast.error(err.message || 'No se pudo validar el comprobante');
+    } finally {
+      setAnalizandoImagen(false);
+    }
+  }, [analizandoImagen, capturarFrameCamara, carrito, tasaBCV, hablar]);
+
   const enviarMensajeAIDA = useCallback(async (texto) => {
     const limpio = String(texto || '').trim();
     if (!limpio || enviando) return;
+
+    // Disparador por voz para escanear muestra física ("mira esto", "tienes como este", "escanea")
+    if (/(mira esto|como est[ea]|tienes de est[eo]|escanea|muestra)/i.test(limpio) && camaraActivaRef.current) {
+      await escanearMuestra(limpio);
+      return;
+    }
 
     ultimaInteraccionRef.current = Date.now();
     setMensajes(prev => [...prev, { role: 'user', content: limpio }]);
@@ -936,6 +1028,62 @@ export default function Quiosco() {
             </div>
 
             {errorCamara && <p className="text-xs text-rose-600 font-semibold">{errorCamara}</p>}
+
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                onClick={() => escanearMuestra()}
+                disabled={!camaraActiva || analizandoImagen}
+                className="py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold disabled:opacity-40"
+              >
+                {analizandoImagen ? 'Analizando...' : '🔍 Escanear Muestra'}
+              </button>
+              <button
+                onClick={() => validarCapturePago()}
+                disabled={!camaraActiva || analizandoImagen}
+                className="py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold disabled:opacity-40"
+              >
+                📲 Validar Capture
+              </button>
+            </div>
+
+            <div className="flex items-center justify-between text-[11px] text-slate-500">
+              <span>¿Comprobante en archivo?</span>
+              <input
+                ref={fileCaptureRef}
+                type="file"
+                accept="image/*"
+                className="hidden"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (!file) return;
+                  const reader = new FileReader();
+                  reader.onload = () => validarCapturePago(String(reader.result));
+                  reader.readAsDataURL(file);
+                  e.target.value = '';
+                }}
+              />
+              <button
+                onClick={() => fileCaptureRef.current?.click()}
+                className="underline font-bold text-indigo-600 hover:text-indigo-500"
+              >
+                Subir foto de capture
+              </button>
+            </div>
+
+            {resultadoCapture?.datos && (
+              <div className={`p-3 rounded-2xl border text-xs ${
+                resultadoCapture.verificado_banco
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                  : 'bg-amber-50 border-amber-200 text-amber-900'
+              }`}>
+                <div className="font-black uppercase text-[10px] tracking-wider">
+                  {resultadoCapture.verificado_banco ? '✅ Conciliado en Banco' : '⏳ Leído · Pendiente Conciliación'}
+                </div>
+                <div className="mt-1">
+                  {resultadoCapture.datos.banco || 'Banco'} · Ref: <strong>{resultadoCapture.datos.referencia || 'N/A'}</strong> · {resultadoCapture.datos.moneda} {resultadoCapture.datos.monto}
+                </div>
+              </div>
+            )}
 
             <div className="grid grid-cols-2 gap-3 text-xs">
               <label className="block">

@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import axios from 'axios';
 import { pool } from '../db.js';
+import { emitirActualizacion } from '../socket.js';
 
 const router = Router();
 
@@ -408,6 +409,262 @@ router.post('/tts', async (req, res) => {
     const detalle = err.response?.data ? Buffer.from(err.response.data).toString('utf8').slice(0, 200) : err.message;
     console.warn('[Quiosco TTS Error]:', detalle);
     res.status(502).json({ error: 'Error generando audio TTS', detalle });
+  }
+});
+
+// ── FASE 2.1: Reconocimiento de Muestras / Piezas por Cámara (Estilo Google Lens) ──
+router.post('/analizar-muestra', async (req, res) => {
+  const { imagenBase64, pregunta = '¿Qué producto es este y qué opciones similares hay?' } = req.body;
+  if (!imagenBase64) {
+    return res.status(400).json({ error: 'imagenBase64 es requerida.' });
+  }
+
+  const apiKey = process.env.OPENROUTER_API_KEY;
+  if (!apiKey) {
+    return res.status(503).json({ error: 'OPENROUTER_API_KEY no configurada.' });
+  }
+
+  const dataUrl = imagenBase64.startsWith('data:')
+    ? imagenBase64
+    : `data:image/jpeg;base64,${imagenBase64}`;
+
+  try {
+    const tasaBCV = await obtenerTasaActual();
+
+    const visionRes = await axios.post(
+      'https://openrouter.ai/api/v1/chat/completions',
+      {
+        model: process.env.OPENROUTER_VISION_MODEL || process.env.OPENROUTER_MODEL || 'openai/gpt-4o-mini',
+        temperature: 0.2,
+        response_format: { type: 'json_object' },
+        messages: [
+          {
+            role: 'system',
+            content: `Eres un experto en ferretería y comercio en Venezuela. Analiza la foto de la pieza, herramienta o producto que muestra el cliente frente a la cámara.
+Responde SIEMPRE en JSON válido:
+{"objeto":"nombre corto del objeto visto","palabras_clave":["palabra1","palabra2","palabra3"],"descripcion_corta":"1 oración natural describiendo lo que ves sin códigos ni números largos"}`
+          },
+          {
+            role: 'user',
+            content: [
+              { type: 'text', text: pregunta },
+              { type: 'image_url', image_url: { url: dataUrl } }
+            ]
+          }
+        ]
+      },
+      {
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          'Content-Type': 'application/json',
+          'HTTP-Referer': 'https://localhost:5173',
+          'X-Title': 'ERP Griskmon V2 Vision Muestra'
+        },
+        timeout: 15000
+      }
+    );
+
+    const parsed = JSON.parse(visionRes.data?.choices?.[0]?.message?.content || '{}');
+    const queryTexto = [parsed.objeto, ...(Array.isArray(parsed.palabras_clave) ? parsed.palabras_clave : [])]
+      .filter(Boolean)
+      .join(' ');
+
+    const productos = await buscarProductosRelevantes(req.db, queryTexto);
+    const productosConBs = productos.map(p => ({
+      ...p,
+      precio_venta_usd: Number(p.precio_venta_usd),
+      precio_ves: Number((Number(p.precio_venta_usd) * tasaBCV).toFixed(2)),
+      stock_actual: Number(p.stock_actual)
+    }));
+
+    const respuesta = productosConBs.length > 0
+      ? `Veo que traes ${parsed.objeto || 'esa muestra'}. En pantalla te puse las opciones que tenemos en inventario, dime cuál te sirve y cuántas necesitas.`
+      : `Veo que es ${parsed.objeto || 'esa pieza'}, pero no encontré coincidencia exacta en stock ahora mismo. ¿Quieres que revisemos otra medida o alternativa?`;
+
+    res.json({
+      objeto: parsed.objeto || 'Muestra detectada',
+      descripcion_corta: parsed.descripcion_corta || '',
+      palabras_clave: parsed.palabras_clave || [],
+      respuesta,
+      productos_sugeridos: productosConBs.slice(0, 6),
+      tasa_bcv: tasaBCV
+    });
+  } catch (err) {
+    console.error('❌ Error en /api/quiosco/analizar-muestra:', err.message);
+    res.status(500).json({ error: 'No se pudo analizar la muestra: ' + err.message });
+  }
+});
+
+// ── FASE 2.2: Lectura y Validación de Capture de Pago ──
+router.post('/validar-capture', async (req, res) => {
+  const { imagenBase64, montoEsperadoUsd = 0, montoEsperadoVes = 0 } = req.body;
+  if (!imagenBase64) {
+    return res.status(400).json({ error: 'imagenBase64 es requerida.' });
+  }
+
+  const apiKey = process.env.OPENROUTER_API_KEY;
+  if (!apiKey) {
+    return res.status(503).json({ error: 'OPENROUTER_API_KEY no configurada.' });
+  }
+
+  const dataUrl = imagenBase64.startsWith('data:')
+    ? imagenBase64
+    : `data:image/jpeg;base64,${imagenBase64}`;
+
+  try {
+    const ocrRes = await axios.post(
+      'https://openrouter.ai/api/v1/chat/completions',
+      {
+        model: process.env.OPENROUTER_VISION_MODEL || process.env.OPENROUTER_MODEL || 'openai/gpt-4o-mini',
+        temperature: 0.1,
+        response_format: { type: 'json_object' },
+        messages: [
+          {
+            role: 'system',
+            content: `Extrae los datos de un comprobante/capture de pago en Venezuela (Pago Móvil, Transferencia, Zelle o Punto).
+Responde SIEMPRE en JSON válido:
+{"es_comprobante":true,"metodo":"Pago Movil|Transferencia|Zelle|Divisas|Otro","banco":"nombre banco o null","referencia":"numero referencia o null","monto":0.0,"moneda":"VES|USD","fecha":"YYYY-MM-DD o null"}`
+          },
+          {
+            role: 'user',
+            content: [
+              { type: 'text', text: 'Extrae banco, referencia, monto, moneda y fecha de este comprobante.' },
+              { type: 'image_url', image_url: { url: dataUrl } }
+            ]
+          }
+        ]
+      },
+      {
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          'Content-Type': 'application/json',
+          'HTTP-Referer': 'https://localhost:5173',
+          'X-Title': 'ERP Griskmon V2 Validar Capture'
+        },
+        timeout: 15000
+      }
+    );
+
+    const datos = JSON.parse(ocrRes.data?.choices?.[0]?.message?.content || '{}');
+    let verificadoBanco = false;
+    let duplicado = false;
+
+    if (datos.referencia) {
+      const refCheck = await req.db.query(
+        `SELECT id, monto, conciliado FROM bancos_movimientos WHERE referencia = $1 LIMIT 1`,
+        [String(datos.referencia).trim()]
+      );
+      if (refCheck.rows.length > 0) {
+        verificadoBanco = Boolean(refCheck.rows[0].conciliado);
+        duplicado = true;
+      }
+    }
+
+    const montoLeido = Number(datos.monto || 0);
+    const esperado = datos.moneda === 'USD' ? Number(montoEsperadoUsd) : Number(montoEsperadoVes);
+    const diferenciaAceptable = esperado > 0 ? Math.abs(montoLeido - esperado) <= Math.max(1, esperado * 0.02) : true;
+
+    let respuesta = 'No logré ver un comprobante claro en la imagen, acércalo un poquito más a la cámara por favor.';
+    if (datos.es_comprobante) {
+      if (verificadoBanco) {
+        respuesta = '¡Perfecto! Ya confirmé tu pago en el sistema, voy a pasar tu orden directo a almacén.';
+      } else if (!diferenciaAceptable && esperado > 0) {
+        respuesta = 'Leí tu comprobante, pero el monto no coincide exacto con el total del pedido. Déjame avisar a caja para verificarlo rápido.';
+      } else {
+        respuesta = '¡Listo! Ya capturé tu comprobante de pago y quedó registrado para validación rápida en caja. Puedes pasar a emitir tu factura.';
+      }
+    }
+
+    res.json({
+      datos,
+      verificado_banco: verificadoBanco,
+      referencia_existente: duplicado,
+      monto_coincide: diferenciaAceptable,
+      respuesta
+    });
+  } catch (err) {
+    console.error('❌ Error en /api/quiosco/validar-capture:', err.message);
+    res.status(500).json({ error: 'Error analizando capture: ' + err.message });
+  }
+});
+
+// ── FASE 2.3: Órdenes de Despacho en Tiempo Real (Almacenista vía Socket.IO) ──
+async function asegurarTablaDespachos(db) {
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS ordenes_despacho (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      numero_factura VARCHAR(100),
+      cliente_nombre VARCHAR(200) NOT NULL,
+      cliente_rif VARCHAR(30),
+      metodo_pago VARCHAR(50),
+      total_usd DECIMAL(12,2) DEFAULT 0,
+      items JSONB NOT NULL DEFAULT '[]'::jsonb,
+      estado VARCHAR(30) DEFAULT 'Pendiente' CHECK (estado IN ('Pendiente','Preparando','Listo','Entregado')),
+      creado_el TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+      actualizado_el TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+    );
+  `);
+}
+
+router.get('/despachos', async (req, res) => {
+  try {
+    await asegurarTablaDespachos(req.db);
+    const result = await req.db.query(
+      `SELECT * FROM ordenes_despacho ORDER BY creado_el DESC LIMIT 50`
+    );
+    res.json(result.rows);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+router.post('/despacho', async (req, res) => {
+  const { numero_factura, cliente_nombre, cliente_rif, metodo_pago, total_usd, items } = req.body;
+  if (!Array.isArray(items) || items.length === 0) {
+    return res.status(400).json({ error: 'Se requieren items para crear la orden de despacho.' });
+  }
+
+  try {
+    await asegurarTablaDespachos(req.db);
+    const { rows: [orden] } = await req.db.query(
+      `INSERT INTO ordenes_despacho (numero_factura, cliente_nombre, cliente_rif, metodo_pago, total_usd, items, estado)
+       VALUES ($1, $2, $3, $4, $5, $6::jsonb, 'Pendiente')
+       RETURNING *`,
+      [
+        numero_factura || null,
+        cliente_nombre || 'CONSUMIDOR FINAL',
+        cliente_rif || 'V-00000000',
+        metodo_pago || 'Pago Movil',
+        Number(total_usd || 0),
+        JSON.stringify(items)
+      ]
+    );
+
+    emitirActualizacion(req.schema, 'despacho_actualizado', orden);
+    res.status(201).json(orden);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+router.patch('/despacho/:id', async (req, res) => {
+  const { estado } = req.body;
+  if (!['Pendiente', 'Preparando', 'Listo', 'Entregado'].includes(estado)) {
+    return res.status(400).json({ error: 'Estado de despacho inválido.' });
+  }
+
+  try {
+    await asegurarTablaDespachos(req.db);
+    const { rows: [orden] } = await req.db.query(
+      `UPDATE ordenes_despacho SET estado = $1, actualizado_el = NOW() WHERE id = $2 RETURNING *`,
+      [estado, req.params.id]
+    );
+    if (!orden) return res.status(404).json({ error: 'Orden de despacho no encontrada.' });
+
+    emitirActualizacion(req.schema, 'despacho_actualizado', orden);
+    res.json(orden);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
   }
 });
 

@@ -35,6 +35,7 @@ const MODULOS_CATALOGO = {
   simulador_hka: { icono: '🖨', label: 'Simulador Fiscal HKA' },
   lector_remoto: { icono: '📱', label: 'Modo Lector Remoto' },
   quiosco:       { icono: '🤖', label: 'Quiosco Bot AIDA' },
+  almacen:       { icono: '📦', label: 'Despacho Almacén' },
 };
 
 const ADMIN_ITEMS = [
@@ -145,6 +146,7 @@ export default function Sidebar({ vistaActiva, onCambioVista }) {
         'simulador_hka',
         'lector_remoto',
         'quiosco',
+        'almacen',
       ])];
     } else if (usuario) {
       // Filtrado estricto por rol para el portal de servicio
@@ -181,7 +183,7 @@ export default function Sidebar({ vistaActiva, onCambioVista }) {
   if (tieneTienda) itemsRubro.push('tienda');
   const itemsProd = ['productos', 'inventario', 'lotes'].filter(id => modulosVisibles.includes(id));
   
-  const itemsOperaciones = [...itemsRubro, ...itemsProd, 'lector_remoto', 'quiosco'];
+  const itemsOperaciones = [...itemsRubro, ...itemsProd, 'lector_remoto', 'quiosco', 'almacen'];
   if (itemsOperaciones.length > 0) {
     GRUPOS.push({ titulo: '⚙️ OPERACIONES DE RUBRO', items: itemsOperaciones });
   }

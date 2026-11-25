@@ -163,6 +163,11 @@ export const api = {
   },
 
   quiosco: {
-    chat:            (datos) => peticion('/quiosco/chat', { method: 'POST', body: JSON.stringify(datos) }),
+    chat:               (datos) => peticion('/quiosco/chat', { method: 'POST', body: JSON.stringify(datos) }),
+    analizarMuestra:    (datos) => peticion('/quiosco/analizar-muestra', { method: 'POST', body: JSON.stringify(datos) }),
+    validarCapture:     (datos) => peticion('/quiosco/validar-capture', { method: 'POST', body: JSON.stringify(datos) }),
+    despachos:          () => peticion('/quiosco/despachos'),
+    crearDespacho:      (datos) => peticion('/quiosco/despacho', { method: 'POST', body: JSON.stringify(datos) }),
+    actualizarDespacho: (id, estado) => peticion(`/quiosco/despacho/${id}`, { method: 'PATCH', body: JSON.stringify({ estado }) }),
   }
 };

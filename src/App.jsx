@@ -22,6 +22,7 @@ import Perfil from './views/Perfil';
 import SimuladorHKA from './views/SimuladorHKA';
 import LectorRemoto from './views/LectorRemoto';
 import Quiosco from './views/Quiosco';
+import AlmacenPanel from './views/AlmacenPanel';
 
 const VISTAS = {
   dashboard:           Dashboard,
@@ -51,6 +52,7 @@ const VISTAS = {
   simulador_hka:       SimuladorHKA,
   lector_remoto:       LectorRemoto,
   quiosco:             Quiosco,
+  almacen:             AlmacenPanel,
 };
 
 function vistaPrincipalPorModulo(inquilino) {

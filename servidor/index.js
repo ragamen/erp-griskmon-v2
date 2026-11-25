@@ -55,7 +55,7 @@ app.use(cors({
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
   allowedHeaders: ['Content-Type', 'x-tenant-rif', 'x-user-id', 'x-user-rol', 'x-user-centro', 'x-user-nombre']
 }));
-app.use(express.json());
+app.use(express.json({ limit: '10mb' }));
 
 // Log básico de peticiones
 app.use((req, _res, next) => {
