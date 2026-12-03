@@ -2,18 +2,20 @@ import React, { useState, useEffect } from 'react';
 import { api } from '../api';
 
 const CATALOGO_INDUSTRIAS = [
-  { id: 'General',     emoji: '🏪', label: 'Comercio General'       },
-  { id: 'Tienda',      emoji: '🛒', label: 'Tienda'                 },
-  { id: 'Farmacia',    emoji: '💊', label: 'Farmacia'               },
-  { id: 'Restaurante', emoji: '🍽️', label: 'Restaurante'             },
-  { id: 'Bar',         emoji: '🍺', label: 'Bar'                    },
-  { id: 'Ferreteria',  emoji: '🔧', label: 'Ferretería'              },
-  { id: 'Supermercado',emoji: '🛒', label: 'Supermercado'           },
-  { id: 'Hoteleria',   emoji: '🏨', label: 'Hotelería / Turismo'    },
-  { id: 'Servicios',   emoji: '⚙️', label: 'Servicios'              },
+  { id: 'General',     emoji: '🏪', label: 'Comercio General',       plantilla: 'Inventario, Facturación SENIAT, Quiosco Bot, Almacén' },
+  { id: 'Tienda',      emoji: '🛒', label: 'Tienda',                 plantilla: 'Control Inventario, Facturación Rápida, Quiosco Bot, Almacén' },
+  { id: 'Ferreteria',  emoji: '🔧', label: 'Ferretería',             plantilla: 'Inventario Técnico, Facturación, Despacho Almacén, Agente QR Ferretero' },
+  { id: 'Panaderia',   emoji: '🥖', label: 'Panadería / Pastelería', plantilla: 'Horneado y Combos, Facturación, Almacén, Agente QR Panadería' },
+  { id: 'Farmacia',    emoji: '💊', label: 'Farmacia',               plantilla: 'Control Inventario Lotes FIFO/FEFO, Facturación, Quiosco Bot, Almacén' },
+  { id: 'Supermercado',emoji: '🛍️', label: 'Supermercado',           plantilla: 'POS Rápido, Inventario Alto Volumen, Facturación, Quiosco Bot, Almacén' },
+  { id: 'Restaurante', emoji: '🍽️', label: 'Restaurante',            plantilla: 'Carta QR App Delivery c/ Extras, 4 Mesas Iniciales, Cocina KDS, Facturación' },
+  { id: 'Bar',         emoji: '🍺', label: 'Bar / Lounge',           plantilla: 'Carta QR App Delivery, Mesas y Barra, Cocina/Barra KDS, Facturación' },
+  { id: 'Hoteleria',   emoji: '🏨', label: 'Hotelería / Turismo',    plantilla: 'Habitaciones, Folios INATUR 1%, MINTUR, Facturación, Concierge QR' },
+  { id: 'Servicios',   emoji: '⚙️', label: 'Servicios',              plantilla: 'Facturación de Servicios, Libros Fiscales, Tesorería y Agente QR' },
 ];
 
 const ICONOS_INDUSTRIA = Object.fromEntries(CATALOGO_INDUSTRIAS.map(i => [i.id, i.emoji]));
+const PLANTILLAS_INDUSTRIA = Object.fromEntries(CATALOGO_INDUSTRIAS.map(i => [i.id, i.plantilla]));
 
 export default function AdminMaster() {
   const [listaEmpresas, setListaEmpresas] = useState([]);
@@ -231,6 +233,20 @@ export default function AdminMaster() {
                 ))}
               </select>
             </div>
+          </div>
+
+          <div className="p-4 rounded-2xl bg-indigo-500/10 border border-indigo-500/25 flex items-center justify-between gap-4">
+            <div>
+              <div className="text-[10px] font-black uppercase tracking-widest text-indigo-300">
+                Plantilla aislada que se instalará para {datosFormulario.industria}
+              </div>
+              <div className="text-xs text-slate-200 font-semibold mt-1">
+                {ICONOS_INDUSTRIA[datosFormulario.industria] || '🏪'} {PLANTILLAS_INDUSTRIA[datosFormulario.industria] || 'Plantilla estándar'}
+              </div>
+            </div>
+            <span className="shrink-0 text-[10px] font-mono text-indigo-300 bg-slate-950 px-3 py-1.5 rounded-xl border border-indigo-500/20">
+              Esquema físico propio emp_...
+            </span>
           </div>
 
           <div>

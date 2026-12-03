@@ -145,7 +145,10 @@ export const api = {
 
   barrack: {
     puestos:         () => peticion('/barrack/puestos'),
+    crearMesasDemo:  () => peticion('/barrack/puestos/demo', { method: 'POST' }),
     crearPuesto:     (datos) => peticion('/barrack/puestos', { method: 'POST', body: JSON.stringify(datos) }),
+    rotarPin:        (id) => peticion(`/barrack/puestos/${id}/rotar-pin`, { method: 'POST' }),
+    deliveries:      () => peticion('/barrack/deliveries'),
     comandaActiva:   (id) => peticion(`/barrack/puestos/${id}/comanda-activa`),
     crearComanda:    (datos) => peticion('/barrack/comandas', { method: 'POST', body: JSON.stringify(datos) }),
     agregarItems:    (id, datos) => peticion(`/barrack/comandas/${id}/items`, { method: 'POST', body: JSON.stringify(datos) }),
@@ -153,6 +156,10 @@ export const api = {
     cambiarCocina:   (id, estado_cocina) => peticion(`/barrack/items-comanda/${id}/cocina`, { method: 'PATCH', body: JSON.stringify({ estado_cocina }) }),
     pedirCuenta:     (id) => peticion(`/barrack/comandas/${id}/pedir-cuenta`, { method: 'POST' }),
     cerrarComanda:   (id) => peticion(`/barrack/comandas/${id}/cerrar`, { method: 'POST' }),
+  },
+
+  agentePublico: {
+    hostLan:         () => fetch(`${BASE_URL}/public/agente/host-lan`).then(r => r.json()),
   },
 
   usuarios: {
@@ -169,5 +176,12 @@ export const api = {
     despachos:          () => peticion('/quiosco/despachos'),
     crearDespacho:      (datos) => peticion('/quiosco/despacho', { method: 'POST', body: JSON.stringify(datos) }),
     actualizarDespacho: (id, estado) => peticion(`/quiosco/despacho/${id}`, { method: 'PATCH', body: JSON.stringify({ estado }) }),
+    rostros:            () => peticion('/quiosco/rostros'),
+    guardarRostro:      (datos) => peticion('/quiosco/rostros', { method: 'POST', body: JSON.stringify(datos) }),
+    accesoInterno:      (datos) => peticion('/quiosco/acceso-interno', { method: 'POST', body: JSON.stringify(datos) }),
+    accesoFacial:       (datos) => peticion('/quiosco/acceso-facial', { method: 'POST', body: JSON.stringify(datos) }),
+    habilidades:        () => peticion('/quiosco/habilidades'),
+    crearHabilidad:     (datos) => peticion('/quiosco/habilidades', { method: 'POST', body: JSON.stringify(datos) }),
+    actualizarHabilidad:(id, datos) => peticion(`/quiosco/habilidades/${id}`, { method: 'PATCH', body: JSON.stringify(datos) }),
   }
 };

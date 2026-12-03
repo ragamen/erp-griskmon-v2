@@ -3,61 +3,36 @@ import { useApp } from '../context/useApp';
 import { api } from '../api';
 import ImpresoraFiscal from './ImpresoraFiscal';
 
-const MODULOS_CATALOGO = {
-  dashboard:  { icono: '📊', label: 'Dashboard Principal'    },
-  ventas:     { icono: '📄', label: 'Ventas y Facturación'  },
-  compras:    { icono: '🛍️', label: 'Compras' },
-  bancos:     { icono: '🏦', label: 'Emisión de Pagos' },
-  notas_credito: { icono: '🔄', label: 'Notas de Crédito / Débito' },
-  cxc:        { icono: '📥', label: 'Cuentas x Cobrar' },
-  cxp:        { icono: '📤', label: 'Cuentas x Pagar' },
-  
-  // Reportes y Fiscal
-  reportes:   { icono: '📈', label: 'Ventas Diaria/Semana/Mes' },
-  documentos_fiscales: { icono: '🧾', label: 'Crédito / Débito Fiscal' },
-  auditoria:  { icono: '🔐', label: 'Declaración & Retenciones'  },
-  seniat:     { icono: '🛡️', label: 'Libro de Compras / Ventas' },
-  
-  // Configuración
-  perfil:     { icono: '👤', label: 'Perfil de Empresa' },
-  usuarios:   { icono: '🔑', label: 'Usuarios Internos' },
-  
-  // Rubros específicos
-  productos:  { icono: '🏷️', label: 'Catálogo Maestro'     },
-  inventario: { icono: '📦', label: 'Inventario General'  },
-  lotes:      { icono: '🏷️', label: 'Trazabilidad de Lotes' },
-  hoteleria:  { icono: '🏨', label: 'Hotelería (Rack)'           },
-  hoteleria_config: { icono: '🛌', label: 'Habitaciones & INATUR' },
-  barrack:    { icono: '🍺', label: 'Barras & Mesas'      },
-  puestos_config: { icono: '🪑', label: 'Config. Mesas'  },
-  tienda:     { icono: '🛒', label: 'Tienda & POS'     },
-  cocina:     { icono: '🍳', label: 'Cocina & Despacho' },
-  simulador_hka: { icono: '🖨', label: 'Simulador Fiscal HKA' },
-  lector_remoto: { icono: '📱', label: 'Modo Lector Remoto' },
-  quiosco:       { icono: '🤖', label: 'Quiosco Bot AIDA' },
-  almacen:       { icono: '📦', label: 'Despacho Almacén' },
+const ITEMS_CATALOGO = {
+  ventas:        { icono: '📄', label: 'Ventas' },
+  compras:       { icono: '🛍️', label: 'Compras' },
+  libros:        { icono: '📚', label: 'Libros' },
+  hoteleria:     { icono: '🏨', label: 'Hotelería' },
+  barrack:       { icono: '🍽️', label: 'Mesas' },
+  cocina:        { icono: '🍳', label: 'Cocina' },
+  quiosco:       { icono: '🤖', label: 'Quiosco Bot' },
+  almacen:       { icono: '📦', label: 'Almacén' },
+  dashboard:     { icono: '📊', label: 'Dashboard' },
+  productos:     { icono: '🏷️', label: 'Productos' },
+  notas_credito: { icono: '🔄', label: 'Notas de Crédito' },
+  bancos:        { icono: '🏦', label: 'Bancos y Pagos' },
+  perfil:        { icono: '🏢', label: 'Empresa' },
+  usuarios:      { icono: '🔑', label: 'Usuarios' },
+  contabilidad:  { icono: '🔌', label: 'Contabilidad' },
+  seniat:        { icono: '🛡️', label: 'Panel SENIAT' },
 };
 
 const ADMIN_ITEMS = [
   { id: 'admin', icono: '⚡', label: 'Admin Master (SaaS)' },
-  { id: 'tasas', icono: '💱', label: 'Config. Divisas'     },
+  { id: 'tasas', icono: '💱', label: 'Config. Divisas' },
 ];
 
-const MODULOS_POR_INDUSTRIA = {
-  General:     ['dashboard', 'quiosco', 'ventas', 'reportes', 'compras', 'bancos', 'usuarios', 'perfil'],
-  Farmacia:    ['dashboard', 'quiosco', 'ventas', 'reportes', 'compras', 'inventario', 'lotes', 'bancos', 'usuarios', 'perfil'],
-  Restaurante: ['dashboard', 'barrack', 'ventas', 'reportes', 'puestos_config', 'cocina', 'bancos', 'usuarios', 'perfil'],
-  Bar:         ['dashboard', 'barrack', 'ventas', 'reportes', 'puestos_config', 'bancos', 'usuarios', 'perfil'],
-  Ferreteria:  ['dashboard', 'quiosco', 'ventas', 'reportes', 'inventario', 'bancos', 'usuarios', 'perfil'],
-  Supermercado:['dashboard', 'quiosco', 'tienda', 'ventas', 'reportes', 'inventario', 'bancos', 'usuarios', 'perfil'],
-  Hoteleria:   ['dashboard', 'hoteleria', 'hoteleria_config', 'ventas', 'reportes', 'bancos', 'usuarios', 'perfil'],
-  Servicios:   ['dashboard', 'ventas', 'reportes', 'bancos', 'usuarios', 'perfil'],
-  Tienda:      ['dashboard', 'quiosco', 'tienda', 'ventas', 'reportes', 'inventario', 'bancos', 'usuarios', 'perfil'],
-};
+const AJUSTES_IDS = ['dashboard', 'productos', 'notas_credito', 'bancos', 'perfil', 'usuarios', 'contabilidad'];
 
 export default function Sidebar({ vistaActiva, onCambioVista }) {
   const { tasaBCV, fechaTasa, usuario, inquilino, logout } = useApp();
   const [turnoActivo, setTurnoActivo] = useState(null);
+  const [ajustesAbierto, setAjustesAbierto] = useState(() => AJUSTES_IDS.includes(vistaActiva));
 
   const esServicio = inquilino?.portal === 'servicio';
   const esAdmin = inquilino?.esAdmin ?? false;
@@ -70,31 +45,33 @@ export default function Sidebar({ vistaActiva, onCambioVista }) {
     }
   }, [esServicio, usuario?.id]);
 
+  // 1. Portal SENIAT (solo lectura)
   if (usuario?.rol === 'SENIAT') {
     return (
-      <aside className="w-72 bg-slate-900 text-slate-400 flex flex-col shrink-0 h-screen shadow-2xl border-r border-slate-800 animate-fadeIn">
-        <div className="p-8 border-b border-slate-800 bg-slate-900">
-          <h1 className="text-xl font-extrabold text-white tracking-tighter italic uppercase flex items-center gap-2">
-            <span className="bg-emerald-500 text-white p-1 rounded-md text-xs not-italic">S</span>
+      <aside className="w-64 bg-slate-900 text-slate-400 flex flex-col shrink-0 h-screen border-r border-slate-800">
+        <div className="p-6 border-b border-slate-800">
+          <h1 className="text-lg font-extrabold text-white tracking-tight italic uppercase flex items-center gap-2">
+            <span className="bg-emerald-500 text-white px-1.5 py-0.5 rounded text-xs not-italic">S</span>
             SENIAT <span className="text-emerald-400">AUDITOR</span>
           </h1>
-          <p className="text-[10px] text-slate-500 mt-2 font-black uppercase tracking-[0.1em] truncate">
-            Acceso de solo lectura
-          </p>
+          <p className="text-[10px] text-slate-500 mt-1 font-bold uppercase tracking-widest">Solo lectura</p>
         </div>
-        <nav className="flex-1 overflow-y-auto p-4 space-y-3 bg-slate-900">
-          <button
-            onClick={() => onCambioVista('seniat')}
-            className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-xs font-bold transition-all ${
-              vistaActiva === 'seniat' ? 'bg-emerald-600 text-white shadow-lg' : 'hover:bg-slate-800 text-slate-400'
-            }`}
-          >
-            <span className="text-lg">🛡️</span>
-            Panel SENIAT
-          </button>
+        <nav className="flex-1 p-4 space-y-1">
+          {['libros', 'seniat'].map(id => (
+            <button
+              key={id}
+              onClick={() => onCambioVista(id)}
+              className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all ${
+                vistaActiva === id ? 'bg-emerald-600 text-white shadow-lg' : 'hover:bg-slate-800 text-slate-400 hover:text-white'
+              }`}
+            >
+              <span>{ITEMS_CATALOGO[id].icono}</span>
+              <span>{ITEMS_CATALOGO[id].label}</span>
+            </button>
+          ))}
         </nav>
-        <div className="p-5 bg-slate-950 border-t border-slate-800">
-          <button onClick={logout} className="w-full py-2 text-[10px] font-black uppercase tracking-widest text-slate-500 hover:text-red-400 transition-colors border border-slate-800 rounded-lg hover:border-red-900/50">
+        <div className="p-4 bg-slate-950 border-t border-slate-800">
+          <button onClick={logout} className="w-full py-2 text-[10px] font-black uppercase tracking-widest text-slate-500 hover:text-red-400 border border-slate-800 rounded-lg">
             ← Cerrar Sesión
           </button>
         </div>
@@ -102,217 +79,202 @@ export default function Sidebar({ vistaActiva, onCambioVista }) {
     );
   }
 
-  // 1. Obtener módulos contratados por licencia
-  let modulosVisibles = Object.keys(MODULOS_CATALOGO);
-
+  // 2. Portal SuperAdmin SaaS
   if (esAdmin) {
-    modulosVisibles = ['dashboard'];
-  } else if (inquilino) {
-    const modulosContrato = Array.isArray(inquilino.modulos) ? inquilino.modulos : [];
-    
-    // Si no es el portal de servicio, el Dueño ve todo lo habilitado en su industria
-    const base = MODULOS_POR_INDUSTRIA[inquilino.industria] ?? MODULOS_POR_INDUSTRIA.General;
-    
-    const MAPEO_MODULOS = {
-      'Hoteleria':   ['hoteleria', 'hoteleria_config'],
-      'Restaurante': ['barrack', 'puestos_config', 'cocina'],
-      'Bar':         ['barrack', 'puestos_config'],
-      'Tienda':      ['tienda'],
-      'Supermercado':['tienda'],
-      'Farmacia':    ['inventario', 'lotes'],
-      'Ferreteria':  ['inventario'],
-    };
+    return (
+      <aside className="w-64 bg-slate-900 text-slate-400 flex flex-col shrink-0 h-screen border-r border-slate-800">
+        <div className="p-6 border-b border-slate-800">
+          <h1 className="text-lg font-extrabold text-white tracking-tight italic uppercase flex items-center gap-2">
+            <span className="bg-indigo-500 text-white px-1.5 py-0.5 rounded text-xs not-italic">G</span>
+            Griskmon <span className="text-indigo-400">SaaS</span>
+          </h1>
+        </div>
+        <nav className="flex-1 p-4 space-y-1">
+          {ADMIN_ITEMS.map(item => (
+            <button
+              key={item.id}
+              onClick={() => onCambioVista(item.id)}
+              className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all ${
+                vistaActiva === item.id ? 'bg-indigo-600 text-white shadow-lg' : 'hover:bg-slate-800 text-slate-300'
+              }`}
+            >
+              <span>{item.icono}</span>
+              <span>{item.label}</span>
+            </button>
+          ))}
+        </nav>
+        <div className="p-4 bg-slate-950 border-t border-slate-800 space-y-2">
+          <div className="flex justify-between text-[10px]">
+            <span className="text-slate-600 font-bold uppercase">Tasa BCV:</span>
+            <span className="text-sky-400 font-black font-mono">{(tasaBCV ?? 0).toFixed(2)} Bs/$</span>
+          </div>
+          <button onClick={logout} className="w-full py-2 text-[10px] font-black uppercase tracking-widest text-slate-500 hover:text-red-400 border border-slate-800 rounded-lg">
+            ← Cerrar Sesión
+          </button>
+        </div>
+      </aside>
+    );
+  }
 
-    const extras = modulosContrato.flatMap(m => MAPEO_MODULOS[m] ?? []);
-    modulosVisibles = [...new Set([...base, ...extras])];
+  // 3. Construcción del menú minimalista estrictamente aislado por industria / plantilla asignada por SuperAdmin
+  const industria = String(inquilino?.industria || 'General');
+  const modulosContrato = Array.isArray(inquilino?.modulos) ? inquilino.modulos : [];
+  const esRestaurante = ['Restaurante', 'Bar'].includes(industria) || modulosContrato.some(m => ['Restaurante', 'Bar'].includes(m));
+  const esHotel = industria === 'Hoteleria' || modulosContrato.includes('Hoteleria');
 
-    // Forzar siempre las vistas de facturación y bancos para gerentes
-    if (inquilino?.portal !== 'servicio') {
-      modulosVisibles = [...new Set([
-        ...modulosVisibles,
-        'ventas',
-        'reportes',
-        'documentos_fiscales',
-        'notas_credito',
-        'productos',
-        'compras',
-        'bancos',
-        'usuarios',
-        'auditoria',
-        'seniat',
-        'perfil',
-        'cxc',
-        'cxp',
-        'simulador_hka',
-        'lector_remoto',
-        'quiosco',
-        'almacen',
-      ])];
-    } else if (usuario) {
-      // Filtrado estricto por rol para el portal de servicio
-      const rol = usuario.rol;
-      const centro = usuario.centro_costo;
+  let principalIds = ['ventas', 'compras', 'libros'];
+  if (esHotel) {
+    principalIds.push('hoteleria');
+  }
+  if (esRestaurante) {
+    principalIds.push('barrack', 'cocina');
+  }
 
-      let permitidos = [];
-      if (rol === 'Cajero') permitidos = ['tienda', 'caja', 'ventas', 'quiosco'];
-      else if (rol === 'Recepcionista') permitidos = ['hoteleria', 'caja', 'ventas'];
-      else if (rol === 'Mesonero') permitidos = ['barrack'];
-      else if (rol === 'Cocina') permitidos = ['cocina'];
-      else if (rol === 'Barman') permitidos = ['barrack', 'cocina'];
-      else if (rol === 'Gerente') permitidos = ['dashboard', 'ventas', 'reportes', 'documentos_fiscales', 'notas_credito', 'productos', 'inventario', 'lotes', 'compras', 'bancos', 'caja', 'perfil', 'usuarios', 'quiosco'];
-      else permitidos = ['dashboard', 'ventas'];
+  let mostradorIds = esRestaurante
+    ? []
+    : esHotel
+    ? ['quiosco']
+    : ['quiosco', 'almacen'];
+  let ajustesIds = [...AJUSTES_IDS];
 
-      modulosVisibles = modulosVisibles.filter(id => permitidos.includes(id));
+  if (esServicio && usuario) {
+    const rol = usuario.rol;
+    if (rol === 'Cajero') {
+      principalIds = ['ventas'];
+      mostradorIds = ['quiosco', 'almacen'];
+      ajustesIds = [];
+    } else if (rol === 'Recepcionista') {
+      principalIds = ['hoteleria', 'ventas'];
+      mostradorIds = [];
+      ajustesIds = [];
+    } else if (rol === 'Mesonero') {
+      principalIds = ['barrack'];
+      mostradorIds = [];
+      ajustesIds = [];
+    } else if (rol === 'Cocina') {
+      principalIds = ['cocina'];
+      mostradorIds = [];
+      ajustesIds = [];
+    } else if (rol === 'Barman') {
+      principalIds = ['barrack', 'cocina'];
+      mostradorIds = [];
+      ajustesIds = [];
+    } else if (rol === 'Auditor') {
+      principalIds = ['libros'];
+      mostradorIds = [];
+      ajustesIds = ['contabilidad'];
+    } else if (rol !== 'Gerente') {
+      principalIds = ['ventas'];
+      mostradorIds = ['almacen'];
+      ajustesIds = [];
     }
   }
 
-  const GRUPOS = [];
-
-  const tieneHotel = modulosVisibles.some(id => ['hoteleria', 'hoteleria_config'].includes(id));
-  const tieneBar = modulosVisibles.some(id => ['barrack', 'puestos_config', 'cocina'].includes(id));
-  const tieneTienda = modulosVisibles.includes('tienda');
-
-  // Grupo 1: MÓDULO PRINCIPAL
-  const itemsPrincipal = ['compras', 'bancos', 'ventas', 'notas_credito', 'cxc', 'cxp'].filter(id => modulosVisibles.includes(id));
-  GRUPOS.push({ titulo: '📋 MÓDULO PRINCIPAL', items: itemsPrincipal });
-
-  // Grupo 2: OPERACIONES DE RUBRO (Opcional)
-  const itemsRubro = [];
-  if (tieneHotel) itemsRubro.push('hoteleria', 'hoteleria_config');
-  if (tieneBar) itemsRubro.push('barrack', 'puestos_config', 'cocina');
-  if (tieneTienda) itemsRubro.push('tienda');
-  const itemsProd = ['productos', 'inventario', 'lotes'].filter(id => modulosVisibles.includes(id));
-  
-  const itemsOperaciones = [...itemsRubro, ...itemsProd, 'lector_remoto', 'quiosco', 'almacen'];
-  if (itemsOperaciones.length > 0) {
-    GRUPOS.push({ titulo: '⚙️ OPERACIONES DE RUBRO', items: itemsOperaciones });
-  }
-
-  // Grupo 3: REPORTES
-  const itemsReportes = ['reportes', 'documentos_fiscales', 'auditoria', 'seniat'].filter(id => modulosVisibles.includes(id));
-  if (itemsReportes.length > 0) {
-    GRUPOS.push({ titulo: '📊 REPORTES Y FISCAL', items: itemsReportes });
-  }
-
-  // Grupo 4: CONFIGURACIÓN
-  const itemsConfig = ['perfil', 'usuarios', 'simulador_hka'].filter(id => modulosVisibles.includes(id));
-  if (itemsConfig.length > 0) {
-    GRUPOS.push({ titulo: '🛠️ CONFIGURACIÓN', items: itemsConfig });
-  }
+  const renderBoton = (id) => {
+    const info = ITEMS_CATALOGO[id];
+    if (!info) return null;
+    const activo = vistaActiva === id;
+    return (
+      <button
+        key={id}
+        onClick={() => onCambioVista(id)}
+        className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all ${
+          activo
+            ? 'bg-sky-600 text-white shadow-lg shadow-sky-900/30'
+            : 'hover:bg-slate-800 text-slate-300 hover:text-white'
+        }`}
+      >
+        <span className="text-sm">{info.icono}</span>
+        <span className="truncate">{info.label}</span>
+      </button>
+    );
+  };
 
   return (
-    <aside className="w-72 bg-slate-900 text-slate-400 flex flex-col shrink-0 h-screen shadow-2xl border-r border-slate-800 animate-fadeIn">
-      {/* Brand logo header */}
-      <div className="p-8 border-b border-slate-800 bg-slate-900">
-        <h1 className="text-xl font-extrabold text-white tracking-tighter italic uppercase flex items-center gap-2">
-          <span className="bg-sky-500 text-white p-1 rounded-md text-xs not-italic">G</span>
+    <aside className="w-64 bg-slate-900 text-slate-400 flex flex-col shrink-0 h-screen border-r border-slate-800">
+      {/* Cabecera compacta */}
+      <div className="p-6 border-b border-slate-800">
+        <h1 className="text-lg font-extrabold text-white tracking-tight italic uppercase flex items-center gap-2">
+          <span className="bg-sky-500 text-white px-1.5 py-0.5 rounded text-xs not-italic">G</span>
           Griskmon <span className="text-sky-400">V2</span>
         </h1>
         {inquilino && (
-          <p className="text-[10px] text-slate-500 mt-2 font-black uppercase tracking-[0.1em] truncate">
-            {esAdmin ? '⚡ SaaS Master' : `🏢 ${inquilino.nombre_empresa}`}
-          </p>
+          <div className="mt-1.5 space-y-1">
+            <p className="text-[10px] text-slate-500 font-bold uppercase tracking-wider truncate">
+              {inquilino.nombre_empresa}
+            </p>
+            <span className="inline-block px-2 py-0.5 rounded-md bg-slate-800 border border-slate-700 text-[9px] font-black uppercase tracking-widest text-sky-400">
+              {inquilino.industria || 'General'}
+            </span>
+          </div>
         )}
       </div>
 
-      {/* Navigation menus */}
-      <nav className="flex-1 overflow-y-auto p-4 space-y-6 bg-slate-900 custom-scrollbar">
-        {modulosVisibles.includes('dashboard') && (
-          <button
-            onClick={() => onCambioVista('dashboard')}
-            className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-xs font-bold transition-all ${
-              vistaActiva === 'dashboard'
-                ? 'bg-sky-600 text-white shadow-lg shadow-sky-900/40'
-                : 'hover:bg-slate-800 text-slate-400 hover:text-slate-100'
-            }`}
-          >
-            <span>📊</span> Dashboard Principal
-          </button>
+      {/* Navegación minimalista */}
+      <nav className="flex-1 overflow-y-auto p-4 space-y-5">
+        <div className="space-y-1">
+          <h3 className="px-3.5 pb-1 text-[9px] font-black text-slate-500 uppercase tracking-[0.2em]">
+            Principal
+          </h3>
+          {principalIds.map(renderBoton)}
+        </div>
+
+        {mostradorIds.length > 0 && (
+          <div className="space-y-1">
+            <h3 className="px-3.5 pb-1 text-[9px] font-black text-slate-500 uppercase tracking-[0.2em]">
+              Mostrador
+            </h3>
+            {mostradorIds.map(renderBoton)}
+          </div>
         )}
 
-        {GRUPOS.map(grupo => {
-          const itemsGrupo = grupo.items.filter(id => modulosVisibles.includes(id));
-          if (itemsGrupo.length === 0) return null;
-
-          return (
-            <div key={grupo.titulo} className="space-y-2">
-              <h3 className="px-4 text-[9px] font-black text-slate-600 uppercase tracking-[0.2em]">{grupo.titulo}</h3>
-              <div className="space-y-1">
-                {itemsGrupo.map(id => {
-                  const info = MODULOS_CATALOGO[id];
-                  const activo = vistaActiva === id;
-                  return (
-                    <button
-                      key={id}
-                      onClick={() => onCambioVista(id)}
-                      className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl text-xs font-bold transition-all ${
-                        activo 
-                          ? 'bg-sky-600 text-white shadow-lg' 
-                          : 'hover:bg-slate-800 text-slate-400 hover:text-slate-100'
-                      }`}
-                    >
-                      <span className="text-base">{info.icono}</span>
-                      <span className="truncate">{info.label}</span>
-                    </button>
-                  );
-                })}
+        {ajustesIds.length > 0 && (
+          <div className="space-y-1 pt-2 border-t border-slate-800/80">
+            <button
+              type="button"
+              onClick={() => setAjustesAbierto(v => !v)}
+              className="w-full flex items-center justify-between px-3.5 py-2 rounded-xl text-[10px] font-black uppercase tracking-[0.18em] text-slate-400 hover:text-white hover:bg-slate-800/60 transition-colors"
+            >
+              <span>⚙️ Ajustes</span>
+              <span>{ajustesAbierto ? '▾' : '▸'}</span>
+            </button>
+            {ajustesAbierto && (
+              <div className="space-y-1 pt-1">
+                {ajustesIds.map(renderBoton)}
               </div>
-            </div>
-          );
-        })}
-
-        {esAdmin && (
-          <div className="space-y-2">
-            <h3 className="px-4 text-[9px] font-black text-indigo-500 uppercase tracking-[0.2em]">⚡ NÚCLEO SaaS</h3>
-            <div className="space-y-1">
-              {ADMIN_ITEMS.map(item => (
-                <button
-                  key={item.id}
-                  onClick={() => onCambioVista(item.id)}
-                  className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl text-xs font-bold transition-all ${
-                    vistaActiva === item.id
-                      ? 'bg-indigo-600 text-white shadow-lg shadow-indigo-900/40'
-                      : 'hover:bg-slate-800 text-slate-400'
-                  }`}
-                >
-                  <span className="text-base">{item.icono}</span>
-                  {item.label}
-                </button>
-              ))}
-            </div>
+            )}
           </div>
         )}
       </nav>
 
-      {/* Sidebar legal metadata footer */}
-      <div className="p-5 bg-slate-950 border-t border-slate-800 space-y-3">
-        <div className="space-y-1">
-          <div className="flex justify-between text-[10px]">
-            <span className="text-slate-600 font-bold uppercase tracking-widest">Tasa BCV:</span>
+      {/* Pie compacto */}
+      <div className="p-4 bg-slate-950 border-t border-slate-800 space-y-2.5">
+        <div className="space-y-1 text-[10px]">
+          <div className="flex justify-between">
+            <span className="text-slate-600 font-bold uppercase">Tasa BCV:</span>
             <span className="text-sky-400 font-black font-mono">{(tasaBCV ?? 0).toFixed(2)} Bs/$</span>
           </div>
-          <div className="flex justify-between text-[10px]">
-            <span className="text-slate-600 font-bold uppercase tracking-widest">Vigencia:</span>
+          <div className="flex justify-between">
+            <span className="text-slate-600 font-bold uppercase">Vigencia:</span>
             <span className="text-slate-500 font-mono">{fechaTasa || 'Hoy'}</span>
           </div>
-          <div className="flex justify-between text-[10px]">
-            <span className="text-slate-600 font-bold uppercase tracking-widest">Rol:</span>
-            <span className="text-emerald-500 font-bold truncate max-w-[120px] uppercase">
+          <div className="flex justify-between">
+            <span className="text-slate-600 font-bold uppercase">Rol:</span>
+            <span className="text-emerald-500 font-bold uppercase truncate max-w-[110px]">
               {usuario?.rol || inquilino?.industria || 'Invitado'}
             </span>
           </div>
           {esServicio && (
-            <div className="flex justify-between text-[10px]">
-              <span className="text-slate-600 font-bold uppercase tracking-widest">Turno:</span>
-              <span className={turnoActivo ? "text-emerald-400 font-bold" : "text-amber-400 font-bold"}>
+            <div className="flex justify-between">
+              <span className="text-slate-600 font-bold uppercase">Turno:</span>
+              <span className={turnoActivo ? 'text-emerald-400 font-bold' : 'text-amber-400 font-bold'}>
                 {turnoActivo ? `#${turnoActivo.turno?.numero_turno || 'Activo'}` : 'Sin Turno'}
               </span>
             </div>
           )}
         </div>
-        
-        {/* Conector/Simulador Impresora Fiscal */}
-        {inquilino && usuario?.rol !== 'SENIAT' && <ImpresoraFiscal />}
+
+        {inquilino && <ImpresoraFiscal />}
 
         <button
           onClick={logout}

@@ -3,7 +3,7 @@ import { api } from '../api';
 import { useApp } from '../context/useApp';
 import toast from 'react-hot-toast';
 
-export default function SeniatAuditor() {
+export default function SeniatAuditor({ seccionInicial = 'ventas' }) {
   const { inquilino } = useApp();
   const [logs, setLogs] = useState([]);
   const [libro, setLibro] = useState([]);
@@ -12,7 +12,11 @@ export default function SeniatAuditor() {
   const [verificando, setVerificando] = useState(false);
   const [verificado, setVerificado] = useState(false);
   const [busquedaLog, setBusquedaLog] = useState('');
-  const [seccionActiva, setSeccionActiva] = useState('ventas'); // 'ventas' | 'compras' | 'logs'
+  const [seccionActiva, setSeccionActiva] = useState(seccionInicial); // 'ventas' | 'compras' | 'logs'
+
+  useEffect(() => {
+    if (seccionInicial) setSeccionActiva(seccionInicial);
+  }, [seccionInicial]);
   
   // Rango libro de ventas
   const [mes, setMes] = useState(new Date().getMonth() + 1);

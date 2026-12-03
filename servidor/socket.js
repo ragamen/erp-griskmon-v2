@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import { procesadorImagen } from './servicios/procesadorImagen.js';
 import { ragVector } from './servicios/ragVector.js';
+import { registrarEventosGeminiLive } from './servicios/geminiLive.js';
 
 let io = null;
 // Salas de escaneo activas: Map<roomId, { tenantRif, createdAt, pcSocketId }>
@@ -17,6 +18,8 @@ export const initSocket = async (httpServer) => {
     });
     
     io.on('connection', (socket) => {
+      registrarEventosGeminiLive(socket);
+
       // ── Tenant rooms (existing) ─────────────────────────────
       socket.on('unirse_tenant', (rif) => {
         if (!rif) return;

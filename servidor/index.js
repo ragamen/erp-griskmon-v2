@@ -29,6 +29,7 @@ import rutasBarrack from './rutas/barrack.js';
 import rutasUsuarios from './rutas/usuarios.js';
 import rutasContribuyentes from './rutas/contribuyentes.js';
 import rutasQuiosco from './rutas/quiosco.js';
+import rutasAgentePublico from './rutas/agente_publico.js';
 
 dotenv.config();
 
@@ -136,6 +137,7 @@ app.use('/api/tasas', async (req, res, next) => {
 
 // Rutas de administración y onboarding de inquilinos
 app.use('/api/admin/suscriptores', rutasSuscriptores);
+app.use('/api/public/agente', rutasAgentePublico);
 
 app.post('/api/admin/login', async (req, res) => {
   const { password } = req.body;

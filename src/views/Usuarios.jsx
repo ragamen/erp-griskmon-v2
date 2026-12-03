@@ -27,6 +27,7 @@ const CENTRO_LABELS = {
 export default function Usuarios() {
   const [usuarios, setUsuarios] = useState([]);
   const [cargando, setCargando] = useState(true);
+  const [errorCarga, setErrorCarga] = useState('');
   const [modalCrear, setModalCrear] = useState(false);
   const [modalClave, setModalClave] = useState(false);
 
@@ -44,9 +45,11 @@ export default function Usuarios() {
   const cargarUsuarios = async () => {
     try {
       setCargando(true);
+      setErrorCarga('');
       const data = await api.usuarios.listar();
-      setUsuarios(data || []);
+      setUsuarios(Array.isArray(data) ? data : []);
     } catch (err) {
+      setErrorCarga(err.message || 'Error al cargar la lista de responsables.');
       toast.error('Error al cargar la lista de responsables.');
     } finally {
       setCargando(false);
@@ -124,6 +127,18 @@ export default function Usuarios() {
           ➕ Registrar Nuevo Operador
         </button>
       </div>
+
+      {errorCarga && (
+        <div className="bg-rose-50 border border-rose-200 rounded-2xl p-4 flex items-center justify-between gap-3">
+          <span className="text-xs font-bold text-rose-700">{errorCarga}</span>
+          <button
+            onClick={cargarUsuarios}
+            className="px-3 py-1.5 rounded-xl bg-rose-600 text-white text-xs font-bold"
+          >
+            Reintentar
+          </button>
+        </div>
+      )}
 
       {/* Tabla Responsables */}
       <div className="bg-white border border-slate-200 rounded-3xl overflow-hidden shadow-sm">

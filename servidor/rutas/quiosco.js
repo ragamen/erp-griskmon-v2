@@ -2,6 +2,7 @@ import { Router } from 'express';
 import axios from 'axios';
 import { pool } from '../db.js';
 import { emitirActualizacion } from '../socket.js';
+import { emitirTokenInterno } from '../servicios/geminiLive.js';
 
 const router = Router();
 
@@ -131,9 +132,36 @@ function respuestaLocalFallback({ mensaje, productos, tasaBCV, carrito }) {
   };
 }
 
+async function obtenerDatosEmpresa(rifHeader) {
+  try {
+    if (!rifHeader) return null;
+    const res = await pool.query(
+      `SELECT nombre_empresa, industria, direccion_fiscal, telefono_principal
+       FROM public.suscriptores
+       WHERE UPPER(rif) = UPPER($1) LIMIT 1`,
+      [rifHeader]
+    );
+    return res.rows[0] || null;
+  } catch {
+    return null;
+  }
+}
+
+async function obtenerCuentasPago(db) {
+  try {
+    const res = await db.query(
+      `SELECT banco_nombre, tipo_cuenta, moneda_codigo
+       FROM bancos_cuentas WHERE activo = TRUE LIMIT 5`
+    );
+    return res.rows;
+  } catch {
+    return [];
+  }
+}
+
 /**
  * POST /api/quiosco/chat
- * Agente comercial AIDA para mostrador inteligente (soporta 1 o 2 clientes en sesión)
+ * Agente comercial AIDA con Manual Operativo dinámico y baja latencia
  */
 router.post('/chat', async (req, res) => {
   const {
@@ -150,10 +178,17 @@ router.post('/chat', async (req, res) => {
   }
 
   try {
-    const [tasaBCV, productos] = await Promise.all([
+    const [tasaBCV, productos, empresa, cuentas] = await Promise.all([
       obtenerTasaActual(),
-      buscarProductosRelevantes(req.db, mensaje, historial, ids_contexto)
+      buscarProductosRelevantes(req.db, mensaje, historial, ids_contexto),
+      obtenerDatosEmpresa(req.headers['x-tenant-rif']),
+      obtenerCuentasPago(req.db)
     ]);
+
+    const nombreNegocio = empresa?.nombre_empresa || 'nuestra tienda';
+    const rubroNegocio = empresa?.industria || 'Tienda';
+    const direccionNegocio = empresa?.direccion_fiscal || 'en tienda física';
+    const telefonoNegocio = empresa?.telefono_principal || 'en mostrador';
 
     const productosConBs = productos.map(p => ({
       ...p,
@@ -169,40 +204,54 @@ router.post('/chat', async (req, res) => {
 
     const catalogoTexto = productosConBs.length > 0
       ? productosConBs.map(p =>
-          `- [${p.id}] ${p.nombre_producto} | Cat: ${p.categoria || 'General'} | $${p.precio_venta_usd.toFixed(2)} (Bs. ${p.precio_ves.toFixed(2)}) | Stock: ${p.stock_actual} ${p.unidad_medida}`
+          `- [${p.id}] ${p.nombre_producto} | $${p.precio_venta_usd.toFixed(2)} (Bs. ${Math.round(p.precio_ves)}) | Stock: ${p.stock_actual}`
         ).join('\n')
-      : 'No hay coincidencias exactas en el catálogo activo.';
+      : 'Sin coincidencias exactas en inventario.';
+
+    const cuentasTexto = cuentas.length > 0
+      ? cuentas.map(c => `${c.banco_nombre} (${c.tipo_cuenta} ${c.moneda_codigo})`).join(', ')
+      : 'Pago Móvil, Punto de Venta, Efectivo Bs, Transferencia y Divisas';
 
     const carritoTexto = carrito.length > 0
-      ? carrito.map(i => `${i.cantidad}x ${i.nombre_producto} ($${Number(i.precio_venta_usd).toFixed(2)} c/u)`).join(', ')
+      ? carrito.map(i => `${i.cantidad}x ${i.nombre_producto} ($${Number(i.precio_venta_usd).toFixed(2)})`).join(', ')
       : 'Vacío';
 
     const pedidoAnteriorTexto = pedido_anterior && Array.isArray(pedido_anterior.carrito) && pedido_anterior.carrito.length > 0
-      ? `Hay un pedido pendiente de hace ${pedido_anterior.minutos} min: ${pedido_anterior.carrito.map(i => `${i.cantidad}x ${i.nombre_producto}`).join(', ')}.`
+      ? `Pedido pendiente hace ${pedido_anterior.minutos} min: ${pedido_anterior.carrito.map(i => `${i.cantidad}x ${i.nombre_producto}`).join(', ')}.`
       : 'Ninguno';
 
-    const systemPrompt = `Eres un vendedor real de mostrador en Venezuela (amable, natural, cercano y directo, como una persona atendiendo en persona, NUNCA como un robot).
-Reglas obligatorias:
-1. Habla natural y coloquial pero respetuoso ("¡Claro que sí!", "Te queda en...", "¿Cómo vas a cancelar?"). PROHIBIDO usar frases robóticas ("¡Excelente elección!", "Procederemos a...", "¿Podrías especificar...?", "Como asistente...").
-2. MÁXIMO 2 oraciones cortas. PROHIBIDO volver a saludar si ya hay historial. PROHIBIDO repetir precios o productos que ya dijiste antes.
-3. Contexto semántico: si el cliente dice "dame 10", "ponme 2", "sí, esas", se refiere al producto del que acaban de hablar.
-4. Carrito SIN DUPLICADOS: llena "agregar_carrito" ÚNICAMENTE con productos NUEVOS que el cliente acaba de pedir en ESTE mensaje. Si un producto YA está en "Carrito actual", NO lo vuelvas a meter en "agregar_carrito" a menos que pida unidades adicionales explícitamente.
-5. Pedido anterior (<30 min): si existe un pedido pendiente anterior y el cliente dice que quiere conservarlo/retomarlo, pon "accion_pedido": "RETOMAR_ANTERIOR". Si dice que quiere uno nuevo o no es suyo, pon "DESCARTAR_ANTERIOR".
-6. Facturación: cuando ya haya carrito, el cliente dé su nombre/cédula o RIF y confirme forma de pago (Pago Movil, Punto de Venta, Divisas, Transferencia, Efectivo Bs), pon "accion_pedido": "EMITIR_FACTURA" y llena "metodo_pago".
-7. PROHIBIDO leer o escribir series de números largas en "respuesta": nunca digas códigos de factura, códigos de barras, números de RIF/cédula ni decimales largos. Di precios de forma natural y corta (ej. "un dólar con veinte" o "mil ciento diez bolívares").
-8. Usa SOLO productos y precios reales de abajo. Tasa BCV: Bs. ${tasaBCV.toFixed(2)}/USD.
-9. Responde SIEMPRE en JSON válido:
-{"respuesta":"máximo 2 oraciones naturales","etapa_aida":"ATENCION|INTERES|DESEO|ACCION","ids_sugeridos":["uuid1"],"agregar_carrito":[{"id":"uuid1","cantidad":1}],"datos_cliente":{"rif":null,"nombre":null},"metodo_pago":null,"accion_pedido":"NINGUNA|RETOMAR_ANTERIOR|DESCARTAR_ANTERIOR|EMITIR_FACTURA"}
+    const systemPrompt = `## REGLAS ESTRICTAS DE COMPORTAMIENTO
+1. **Tu identidad:** Eres el vendedor real de mostrador de **${nombreNegocio}** (${rubroNegocio}, Venezuela). Hablas cálido, humano, cercano y ágil. NUNCA uses frases robóticas ni genéricas.
+2. **Cero Alucinaciones:** NUNCA inventes productos, marcas, precios o stock que no estén en la sección "Inventario Real".
+3. **Producto no disponible:** Si piden algo que no está en "Inventario Real", dilo amablemente y ofrece una alternativa parecida de la lista.
+4. **Respuestas ultrarrápidas y naturales:** MÁXIMO 1 o 2 oraciones cortas (máx 30 palabras). PROHIBIDO volver a saludar si ya hay historial. PROHIBIDO leer códigos de factura, RIF largos o decimales feos.
+5. **Contexto semántico y sin duplicados:** Si dicen "dame 10" o "ponme 2", se refieren al producto del que acaban de hablar. Llena "agregar_carrito" SOLO con ítems NUEVOS confirmados en ESTE turno (nunca repitas lo que ya está en Carrito).
+6. **Lectura humana de intención ("estado_cliente"):**
+   - "ACTIVO": está comprando o preguntando con interés.
+   - "VIENDO_ESTANTE": dice que va a ver algo, comparar o ya regresa (el mostrador lo espera sin borrar su carrito).
+   - "BAJO_INTERES": muestra desinterés, dice "solo estoy mirando", "lo pienso", "no traje tarjeta", "gracias, adiós" (despídete amable y libera el mostrador rápido).
 
-Cliente actual: ${cliente ? `${cliente.razon_social} (${cliente.rif})` : 'No identificado'}
+# Manual Operativo - ${nombreNegocio}
+## 1. Saludo Inicial
+Si apenas llega (sin historial): "¡Hola! Bienvenido a ${nombreNegocio}, ¿en qué te ayudo hoy?"
+## 2. Inventario Real (Tasa BCV: ${Math.round(tasaBCV)} Bs/USD)
+${catalogoTexto}
+## 3. Ubicación y Atención
+Dirección: ${direccionNegocio}. Teléfono: ${telefonoNegocio}.
+## 4. Métodos de Pago y Cierre
+Aceptamos: ${cuentasTexto}. Al confirmar pago y nombre/cédula, pon "accion_pedido": "EMITIR_FACTURA" y "metodo_pago".
+Si hay pedido anterior (<30 min) y quiere conservarlo: "accion_pedido": "RETOMAR_ANTERIOR"; si quiere uno nuevo: "DESCARTAR_ANTERIOR".
+
+Cliente: ${cliente ? cliente.razon_social : 'Nuevo'}
 Carrito actual: ${carritoTexto}
 Pedido pendiente (<30 min): ${pedidoAnteriorTexto}
-Inventario coincidente:
-${catalogoTexto}`;
+
+Responde ÚNICAMENTE en JSON válido:
+{"respuesta":"1-2 oraciones naturales","etapa_aida":"ATENCION|INTERES|DESEO|ACCION","estado_cliente":"ACTIVO|VIENDO_ESTANTE|BAJO_INTERES","ids_sugeridos":["uuid1"],"agregar_carrito":[{"id":"uuid1","cantidad":1}],"datos_cliente":{"rif":null,"nombre":null},"metodo_pago":null,"accion_pedido":"NINGUNA|RETOMAR_ANTERIOR|DESCARTAR_ANTERIOR|EMITIR_FACTURA"}`;
 
     const mensajesLLM = [
       { role: 'system', content: systemPrompt },
-      ...historial.slice(-10).map(h => ({
+      ...historial.slice(-8).map(h => ({
         role: h.role === 'assistant' ? 'assistant' : 'user',
         content: String(h.content || '')
       })),
@@ -215,9 +264,10 @@ ${catalogoTexto}`;
         {
           model: process.env.OPENROUTER_MODEL || 'openai/gpt-4o-mini',
           messages: mensajesLLM,
-          temperature: 0.35,
-          frequency_penalty: 0.65,
-          presence_penalty: 0.45,
+          temperature: 0.3,
+          max_tokens: 180,
+          frequency_penalty: 0.6,
+          presence_penalty: 0.4,
           response_format: { type: 'json_object' }
         },
         {
@@ -227,7 +277,7 @@ ${catalogoTexto}`;
             'HTTP-Referer': 'https://localhost:5173',
             'X-Title': 'ERP Griskmon V2 Quiosco'
           },
-          timeout: 12000
+          timeout: 8000
         }
       );
 
@@ -252,6 +302,9 @@ ${catalogoTexto}`;
         etapa_aida: ['ATENCION', 'INTERES', 'DESEO', 'ACCION'].includes(parsed.etapa_aida)
           ? parsed.etapa_aida
           : 'INTERES',
+        estado_cliente: ['ACTIVO', 'VIENDO_ESTANTE', 'BAJO_INTERES'].includes(parsed.estado_cliente)
+          ? parsed.estado_cliente
+          : 'ACTIVO',
         productos_sugeridos: sugeridos.length > 0 ? sugeridos : productosConBs.slice(0, 4),
         agregar_carrito: agregarCarrito,
         datos_cliente: parsed.datos_cliente || null,
@@ -270,11 +323,9 @@ ${catalogoTexto}`;
   }
 });
 
-// ── TTS OpenRouter en español natural (Deepgram Aura-2 -es por defecto) ──
-const VOCES_AURA_MUJER = ['aura-2-selena-es', 'aura-2-olivia-es', 'aura-2-gloria-es'];
-const VOCES_AURA_HOMBRE = ['aura-2-javier-es', 'aura-2-luciano-es', 'aura-2-nestor-es'];
-const VOCES_GEMINI_MUJER = ['Aoede', 'Kore', 'Sulafat', 'Leda', 'Callirrhoe'];
-const VOCES_GEMINI_HOMBRE = ['Puck', 'Achird', 'Fenrir', 'Enceladus', 'Charon'];
+// ── TTS OpenRouter: Google Gemini 2.5 Flash TTS con acento venezolano real ──
+const VOCES_GEMINI_MUJER = ['Aoede', 'Sulafat', 'Callirrhoe'];
+const VOCES_GEMINI_HOMBRE = ['Puck', 'Charon', 'Enceladus'];
 const ttsCache = new Map();
 
 function limpiarTextoParaVoz(texto = '') {
@@ -325,9 +376,8 @@ function envolverPcmEnWav(pcmBuffer, sampleRate = 24000, numChannels = 1, bitsPe
 }
 
 function elegirVoz(modelo, genero = 'aleatorio', vozFija = null) {
-  const esGemini = modelo.includes('gemini');
-  const mujeres = esGemini ? VOCES_GEMINI_MUJER : VOCES_AURA_MUJER;
-  const hombres = esGemini ? VOCES_GEMINI_HOMBRE : VOCES_AURA_HOMBRE;
+  const mujeres = VOCES_GEMINI_MUJER;
+  const hombres = VOCES_GEMINI_HOMBRE;
   const todas = [...mujeres, ...hombres];
   if (vozFija && todas.includes(vozFija)) return vozFija;
   if (genero === 'mujer') return mujeres[Math.floor(Math.random() * mujeres.length)];
@@ -347,7 +397,7 @@ router.post('/tts', async (req, res) => {
     return res.status(503).json({ error: 'OPENROUTER_API_KEY no configurada.' });
   }
 
-  const modelo = process.env.OPENROUTER_TTS_MODEL || 'deepgram/aura-2';
+  const modelo = process.env.OPENROUTER_TTS_MODEL || 'google/gemini-2.5-flash-tts';
   const esGemini = modelo.includes('gemini');
   const vozElegida = elegirVoz(modelo, genero, voz);
   const contentType = esGemini ? 'audio/wav' : 'audio/mpeg';
@@ -367,7 +417,7 @@ router.post('/tts', async (req, res) => {
           input: limpio,
           voice: vozElegida,
           response_format: 'pcm',
-          instructions: 'Habla en español de Venezuela natural, cálido, cariñoso y a ritmo ágil (no lento).'
+          instructions: 'Habla en español de Venezuela (acento venezolano natural, nada extranjero), con voz cálida, amable, cariñosa y de tono medio-suave (no aguda ni chillona), a ritmo natural y fluido.'
         }
       : {
           model: modelo,
@@ -387,7 +437,7 @@ router.post('/tts', async (req, res) => {
           'X-Title': 'ERP Griskmon V2 Quiosco TTS'
         },
         responseType: 'arraybuffer',
-        timeout: 7000
+        timeout: 10000
       }
     );
 
@@ -663,6 +713,248 @@ router.patch('/despacho/:id', async (req, res) => {
 
     emitirActualizacion(req.schema, 'despacho_actualizado', orden);
     res.json(orden);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ── FASE 3: Reconocimiento Facial Local y Acceso Interno por Rol ──
+async function asegurarColumnasRostro(db) {
+  await db.query(`
+    ALTER TABLE usuarios_internos ADD COLUMN IF NOT EXISTS descriptor_facial JSONB;
+    ALTER TABLE contribuyentes ADD COLUMN IF NOT EXISTS descriptor_facial JSONB;
+  `);
+}
+
+router.get('/rostros', async (req, res) => {
+  try {
+    await asegurarColumnasRostro(req.db);
+    const [empRes, cliRes] = await Promise.all([
+      req.db.query(
+        `SELECT id, usuario, nombre_completo, rol, centro_costo, descriptor_facial
+         FROM usuarios_internos
+         WHERE activo = TRUE AND descriptor_facial IS NOT NULL`
+      ),
+      req.db.query(
+        `SELECT id, rif, razon_social, telefono, email, descriptor_facial
+         FROM contribuyentes
+         WHERE es_cliente = TRUE AND descriptor_facial IS NOT NULL`
+      ),
+    ]);
+    res.json({
+      empleados: empRes.rows,
+      clientes: cliRes.rows,
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+router.post('/rostros', async (req, res) => {
+  const { tipo, id, descriptor } = req.body;
+  if (!['empleado', 'cliente'].includes(tipo) || !id) {
+    return res.status(400).json({ error: 'tipo (empleado|cliente) e id son requeridos.' });
+  }
+  if (!Array.isArray(descriptor) || descriptor.length !== 128) {
+    return res.status(400).json({ error: 'descriptor debe ser un arreglo numérico de 128 dimensiones.' });
+  }
+
+  try {
+    await asegurarColumnasRostro(req.db);
+    const tabla = tipo === 'empleado' ? 'usuarios_internos' : 'contribuyentes';
+    const result = await req.db.query(
+      `UPDATE ${tabla} SET descriptor_facial = $1::jsonb WHERE id = $2 RETURNING id`,
+      [JSON.stringify(descriptor.map(Number)), id]
+    );
+    if (result.rowCount === 0) {
+      return res.status(404).json({ error: 'Registro no encontrado para guardar rostro.' });
+    }
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+router.post('/acceso-interno', async (req, res) => {
+  const { usuario_id = null, usuario = '', password } = req.body;
+  if (!password || (!usuario_id && !String(usuario).trim())) {
+    return res.status(400).json({ error: 'Usuario y clave requeridos.' });
+  }
+
+  try {
+    const { rows } = await req.db.query(
+      `SELECT id, usuario, nombre_completo, rol, centro_costo
+       FROM usuarios_internos
+       WHERE (id::text = $1 OR UPPER(usuario) = UPPER($2))
+         AND password_hash = $3
+         AND activo = TRUE
+       LIMIT 1`,
+      [String(usuario_id || ''), String(usuario || '').trim(), String(password)]
+    );
+
+    if (rows.length === 0) {
+      return res.status(401).json({ error: 'Clave o usuario inválido.' });
+    }
+
+    const tokenInterno = emitirTokenInterno(rows[0]);
+    res.json({ autorizado: true, usuario: rows[0], tokenInterno });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+function distanciaEuclidiana(a, b) {
+  let sum = 0;
+  for (let i = 0; i < 128; i++) {
+    const diff = a[i] - b[i];
+    sum += diff * diff;
+  }
+  return Math.sqrt(sum);
+}
+
+router.post('/acceso-facial', async (req, res) => {
+  const { descriptor } = req.body;
+  if (!Array.isArray(descriptor) || descriptor.length !== 128 || descriptor.some(v => !Number.isFinite(Number(v)))) {
+    return res.status(400).json({ error: 'descriptor debe ser un arreglo de 128 números finitos.' });
+  }
+
+  const vectorEntrada = descriptor.map(Number);
+
+  try {
+    await asegurarColumnasRostro(req.db);
+    const { rows } = await req.db.query(
+      `SELECT id, usuario, nombre_completo, rol, centro_costo, descriptor_facial
+       FROM usuarios_internos
+       WHERE activo = TRUE AND descriptor_facial IS NOT NULL`
+    );
+
+    let mejorUsuario = null;
+    let mejorDist = 0.52;
+
+    for (const u of rows) {
+      if (!Array.isArray(u.descriptor_facial) || u.descriptor_facial.length !== 128) continue;
+      const vecGuardado = u.descriptor_facial.map(Number);
+      if (vecGuardado.some(v => !Number.isFinite(v))) continue;
+      const dist = distanciaEuclidiana(vectorEntrada, vecGuardado);
+      if (dist <= mejorDist) {
+        mejorDist = dist;
+        mejorUsuario = u;
+      }
+    }
+
+    if (!mejorUsuario) {
+      return res.status(401).json({ error: 'Rostro no autorizado para acceso interno.' });
+    }
+
+    const usuarioSeguro = {
+      id: mejorUsuario.id,
+      usuario: mejorUsuario.usuario,
+      nombre_completo: mejorUsuario.nombre_completo,
+      rol: mejorUsuario.rol,
+      centro_costo: mejorUsuario.centro_costo,
+    };
+    const tokenInterno = emitirTokenInterno(usuarioSeguro);
+    res.json({
+      autorizado: true,
+      usuario: usuarioSeguro,
+      distancia: Number(mejorDist.toFixed(3)),
+      tokenInterno,
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ── FASE 4: Skills y Reglas Aprendidas por Voz (Persistentes por Tenant) ──
+async function asegurarTablaHabilidades(db) {
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS quiosco_habilidades (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      titulo VARCHAR(160) NOT NULL,
+      categoria VARCHAR(50) NOT NULL DEFAULT 'general',
+      disparador TEXT DEFAULT '',
+      instruccion TEXT NOT NULL,
+      creado_por VARCHAR(150) DEFAULT 'Dueño',
+      activo BOOLEAN NOT NULL DEFAULT TRUE,
+      creado_el TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+      actualizado_el TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+    );
+  `);
+}
+
+router.get('/habilidades', async (req, res) => {
+  try {
+    await asegurarTablaHabilidades(req.db);
+    const { rows } = await req.db.query(
+      `SELECT id, titulo, categoria, disparador, instruccion, creado_por, activo, creado_el, actualizado_el
+       FROM quiosco_habilidades
+       ORDER BY activo DESC, creado_el DESC`
+    );
+    res.json(rows);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+router.post('/habilidades', async (req, res) => {
+  const { titulo, categoria = 'general', disparador = '', instruccion } = req.body;
+  if (!String(titulo || '').trim() || !String(instruccion || '').trim()) {
+    return res.status(400).json({ error: 'titulo e instruccion son requeridos.' });
+  }
+
+  try {
+    await asegurarTablaHabilidades(req.db);
+    const creadoPor = req.user?.nombre || 'Dueño';
+    const { rows: [habilidad] } = await req.db.query(
+      `INSERT INTO quiosco_habilidades (titulo, categoria, disparador, instruccion, creado_por)
+       VALUES ($1, $2, $3, $4, $5)
+       RETURNING *`,
+      [
+        String(titulo).trim().slice(0, 160),
+        String(categoria || 'general').trim().slice(0, 50),
+        String(disparador || '').trim(),
+        String(instruccion).trim(),
+        String(creadoPor).slice(0, 150),
+      ]
+    );
+    res.status(201).json(habilidad);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+router.patch('/habilidades/:id', async (req, res) => {
+  const { activo, titulo, categoria, disparador, instruccion } = req.body;
+  try {
+    await asegurarTablaHabilidades(req.db);
+    const { rows: [actual] } = await req.db.query(
+      `SELECT * FROM quiosco_habilidades WHERE id = $1 LIMIT 1`,
+      [req.params.id]
+    );
+    if (!actual) {
+      return res.status(404).json({ error: 'Habilidad no encontrada.' });
+    }
+
+    const { rows: [habilidad] } = await req.db.query(
+      `UPDATE quiosco_habilidades
+       SET activo = $1,
+           titulo = $2,
+           categoria = $3,
+           disparador = $4,
+           instruccion = $5,
+           actualizado_el = NOW()
+       WHERE id = $6
+       RETURNING *`,
+      [
+        typeof activo === 'boolean' ? activo : actual.activo,
+        titulo !== undefined ? String(titulo).trim().slice(0, 160) : actual.titulo,
+        categoria !== undefined ? String(categoria).trim().slice(0, 50) : actual.categoria,
+        disparador !== undefined ? String(disparador).trim() : actual.disparador,
+        instruccion !== undefined ? String(instruccion).trim() : actual.instruccion,
+        req.params.id,
+      ]
+    );
+    res.json(habilidad);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

@@ -1,55 +1,70 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { api } from '../api';
+import { socket } from '../socket';
 import toast from 'react-hot-toast';
 
 export default function CocinaPanel({ onIrA }) {
   const [pedidos, setPedidos] = useState([]);
   const [cargando, setCargando] = useState(true);
 
-  useEffect(() => {
-    cargarPedidos();
-
-    // Actualización en vivo automática de la fila de cocina
-    const interval = setInterval(() => {
-      refrescarPedidosSilencioso();
-    }, 4000);
-
-    return () => clearInterval(interval);
-  }, []);
-
-  const cargarPedidos = async () => {
-    try {
-      setCargando(true);
-      const data = await api.barrack.pedidosCocina();
-      setPedidos(data || []);
-    } catch (err) {
-      toast.error('Error al cargar la cola de cocina.');
-    } finally {
-      setCargando(false);
-    }
-  };
-
-  const refrescarPedidosSilencioso = async () => {
+  const refrescarPedidosSilencioso = useCallback(async () => {
     try {
       const data = await api.barrack.pedidosCocina();
       setPedidos(data || []);
     } catch (err) {
       console.log('Error de actualización en cocina:', err.message);
     }
-  };
+  }, []);
+
+  const cargarPedidos = useCallback(async () => {
+    try {
+      setCargando(true);
+      const data = await api.barrack.pedidosCocina();
+      setPedidos(data || []);
+    } catch {
+      toast.error('Error al cargar la cola de cocina.');
+    } finally {
+      setCargando(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    cargarPedidos();
+
+    const onNuevaComanda = (data) => {
+      toast(`🔥 Nueva orden${data?.mesa ? ` · ${data.mesa}` : ''}`, { icon: '👨‍🍳' });
+      refrescarPedidosSilencioso();
+    };
+    const onCambioEstado = () => {
+      refrescarPedidosSilencioso();
+    };
+
+    socket.on('nueva_comanda_item', onNuevaComanda);
+    socket.on('cambio_estado_cocina', onCambioEstado);
+
+    const interval = setInterval(() => {
+      refrescarPedidosSilencioso();
+    }, 5000);
+
+    return () => {
+      socket.off('nueva_comanda_item', onNuevaComanda);
+      socket.off('cambio_estado_cocina', onCambioEstado);
+      clearInterval(interval);
+    };
+  }, [cargarPedidos, refrescarPedidosSilencioso]);
 
   const handleEstadoChange = async (id, nuevoEstado) => {
     try {
       await api.barrack.cambiarCocina(id, nuevoEstado);
-      
+
       let msg = '';
       if (nuevoEstado === 'En Preparacion') msg = 'Preparación iniciada 👨‍🍳';
       if (nuevoEstado === 'Listo') msg = '¡Plato listo para retirar! 🛎';
       if (nuevoEstado === 'Entregado') msg = 'Comanda entregada ✓';
       toast.success(msg);
-      
+
       refrescarPedidosSilencioso();
-    } catch (err) {
+    } catch {
       toast.error('Error al cambiar el estatus de la preparación.');
     }
   };
@@ -62,30 +77,29 @@ export default function CocinaPanel({ onIrA }) {
     );
   }
 
-  // Filtrar pendientes vs preparando
   const pendientes = pedidos.filter(p => p.estado_cocina === 'Pendiente');
   const enPreparacion = pedidos.filter(p => p.estado_cocina === 'En Preparacion');
 
   return (
     <div className="space-y-6 animate-fadeIn">
       {/* Cabecera */}
-      <div className="flex justify-between items-center bg-slate-900 text-white p-6 rounded-3xl border border-slate-800 shadow-lg">
+      <div className="flex flex-wrap justify-between items-center gap-4 bg-slate-900 text-white p-6 rounded-3xl border border-slate-800 shadow-lg">
         <div>
           <h1 className="text-2xl font-black tracking-tight flex items-center gap-2">
-            👨‍🍳 Monitor de Cocina & Bar
+            👨‍🍳 Monitor de Cocina & Bar (KDS)
           </h1>
           <p className="text-[10px] text-slate-400 font-bold uppercase tracking-widest mt-1">
-            Cola de preparación de comidas y despacho de bebidas en tiempo real
+            Sincronización en vivo con Mesas y Agente QR Móvil
           </p>
         </div>
         <div className="flex gap-2">
-          <button 
+          <button
             onClick={() => onIrA('barrack')}
             className="bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 px-4 py-2 rounded-xl text-xs font-bold transition-all"
           >
             🎛 Regresar al Salón
           </button>
-          <button 
+          <button
             onClick={cargarPedidos}
             className="bg-sky-600 hover:bg-sky-500 text-white px-4 py-2 rounded-xl text-xs font-bold transition-all shadow-md"
           >
@@ -96,8 +110,7 @@ export default function CocinaPanel({ onIrA }) {
 
       {/* Grid de Cocina */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
-        
-        {/* COLUMNA 1: ORDENES PENDIENTES (NUEVAS) */}
+        {/* COLUMNA 1: PENDIENTES */}
         <div className="space-y-4">
           <h2 className="text-xs font-black text-slate-500 uppercase tracking-widest flex justify-between items-center px-2">
             <span>⏳ En Cola de Espera</span>
@@ -116,8 +129,18 @@ export default function CocinaPanel({ onIrA }) {
                 <div key={item.id} className="bg-white border border-slate-200 rounded-3xl p-5 shadow-sm space-y-4 hover:scale-[1.01] transition-transform">
                   <div className="flex justify-between items-start border-b border-slate-100 pb-2">
                     <div>
-                      <span className="font-mono text-[9px] font-black uppercase bg-slate-100 border border-slate-200 px-2 py-0.5 rounded-md text-slate-600">
-                        {item.tipo_puesto} {item.numero_puesto}
+                      <span className={`font-mono text-[9px] font-black uppercase px-2 py-0.5 rounded-md border ${
+                        item.tipo_servicio === 'Delivery'
+                          ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                          : item.tipo_servicio === 'Retiro'
+                          ? 'bg-sky-50 border-sky-200 text-sky-700'
+                          : 'bg-slate-100 border-slate-200 text-slate-600'
+                      }`}>
+                        {item.tipo_servicio === 'Delivery'
+                          ? `🛵 DELIVERY · ${item.cliente_nombre || 'Online'}`
+                          : item.tipo_servicio === 'Retiro'
+                          ? `🛍️ RETIRO · ${item.cliente_nombre || 'Online'}`
+                          : `${item.tipo_puesto} ${item.numero_puesto}`}
                       </span>
                       <p className="text-[9px] text-slate-400 font-bold uppercase mt-1">Ordenado: {new Date(item.creado_el).toLocaleTimeString('es-VE')}</p>
                     </div>
@@ -132,7 +155,7 @@ export default function CocinaPanel({ onIrA }) {
                     </h3>
                     {item.nota_item && (
                       <div className="bg-amber-50/50 border border-amber-100 rounded-xl p-3 font-semibold text-xs text-amber-700 italic mt-2">
-                        ⚠️ Nota: "{item.nota_item}"
+                        ⚠️ Nota: &ldquo;{item.nota_item}&rdquo;
                       </div>
                     )}
                   </div>
@@ -149,7 +172,7 @@ export default function CocinaPanel({ onIrA }) {
           </div>
         </div>
 
-        {/* COLUMNA 2: ORDENES EN PREPARACION */}
+        {/* COLUMNA 2: EN PREPARACIÓN */}
         <div className="space-y-4">
           <h2 className="text-xs font-black text-slate-500 uppercase tracking-widest flex justify-between items-center px-2">
             <span>🔥 En Cocina / Estufas</span>
@@ -168,8 +191,18 @@ export default function CocinaPanel({ onIrA }) {
                 <div key={item.id} className="bg-white border-2 border-amber-200 rounded-3xl p-5 shadow-md space-y-4 hover:scale-[1.01] transition-transform">
                   <div className="flex justify-between items-start border-b border-slate-100 pb-2">
                     <div>
-                      <span className="font-mono text-[9px] font-black uppercase bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-md text-amber-700">
-                        {item.tipo_puesto} {item.numero_puesto}
+                      <span className={`font-mono text-[9px] font-black uppercase px-2 py-0.5 rounded-md border ${
+                        item.tipo_servicio === 'Delivery'
+                          ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                          : item.tipo_servicio === 'Retiro'
+                          ? 'bg-sky-50 border-sky-200 text-sky-700'
+                          : 'bg-amber-50 border-amber-200 text-amber-700'
+                      }`}>
+                        {item.tipo_servicio === 'Delivery'
+                          ? `🛵 DELIVERY · ${item.cliente_nombre || 'Online'}`
+                          : item.tipo_servicio === 'Retiro'
+                          ? `🛍️ RETIRO · ${item.cliente_nombre || 'Online'}`
+                          : `${item.tipo_puesto} ${item.numero_puesto}`}
                       </span>
                       <p className="text-[9px] text-slate-400 font-bold uppercase mt-1">Ordenado: {new Date(item.creado_el).toLocaleTimeString('es-VE')}</p>
                     </div>
@@ -184,7 +217,7 @@ export default function CocinaPanel({ onIrA }) {
                     </h3>
                     {item.nota_item && (
                       <div className="bg-amber-50/50 border border-amber-100 rounded-xl p-3 font-semibold text-xs text-amber-700 italic mt-2">
-                        ⚠️ Nota: "{item.nota_item}"
+                        ⚠️ Nota: &ldquo;{item.nota_item}&rdquo;
                       </div>
                     )}
                   </div>
@@ -193,14 +226,13 @@ export default function CocinaPanel({ onIrA }) {
                     onClick={() => handleEstadoChange(item.id, 'Listo')}
                     className="w-full bg-emerald-600 hover:bg-emerald-500 text-white font-black text-xs py-3 rounded-2xl uppercase transition-all shadow-md"
                   >
-                    🛎 Completar & Listo
+                    🛎 Completar &amp; Listo para Mesonero
                   </button>
                 </div>
               ))
             )}
           </div>
         </div>
-
       </div>
     </div>
   );

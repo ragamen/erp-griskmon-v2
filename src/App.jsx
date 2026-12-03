@@ -23,6 +23,9 @@ import SimuladorHKA from './views/SimuladorHKA';
 import LectorRemoto from './views/LectorRemoto';
 import Quiosco from './views/Quiosco';
 import AlmacenPanel from './views/AlmacenPanel';
+import ContabilidadConector from './views/ContabilidadConector';
+import Usuarios from './views/Usuarios';
+import AgenteMovil from './views/AgenteMovil';
 
 const VISTAS = {
   dashboard:           Dashboard,
@@ -34,6 +37,10 @@ const VISTAS = {
   notas_credito:       NotasCredito,
   bancos:              Bancos,
   seniat:              SeniatAuditor,
+  libros:              SeniatAuditor,
+  libro_ventas:        SeniatAuditor,
+  libro_compras:       SeniatAuditor,
+  contabilidad:        ContabilidadConector,
   admin:               AdminMaster,
   hoteleria:           Hoteleria,
   barrack:             BarRack,
@@ -45,7 +52,7 @@ const VISTAS = {
   inventario_centro:   Lotes,
   documentos_fiscales: NotasCredito,
   auditoria:           SeniatAuditor,
-  usuarios:            AdminMaster,
+  usuarios:            Usuarios,
   caja:                Bancos,
   cxc:                 Bancos,
   cxp:                 Bancos,
@@ -57,19 +64,56 @@ const VISTAS = {
 
 function vistaPrincipalPorModulo(inquilino) {
   const modulos = Array.isArray(inquilino?.modulos) ? inquilino.modulos : [];
-  if (modulos.length === 0) return 'dashboard';
+  if (modulos.length === 0) return 'ventas';
 
   const modulo = String(modulos[0] || '').toLowerCase();
   if (modulo === 'hoteleria') return 'hoteleria';
-  if (modulo === 'supermercado' || modulo === 'tienda') return 'tienda';
   if (modulo === 'bar' || modulo === 'restaurante') return 'barrack';
-  return 'dashboard';
+  return 'ventas';
+}
+
+class VistaErrorBoundary extends React.Component {
+  constructor(props) {
+    super(props);
+    this.state = { error: null };
+  }
+  static getDerivedStateFromError(error) {
+    return { error };
+  }
+  render() {
+    if (this.state.error) {
+      return (
+        <div className="bg-rose-50 border border-rose-200 rounded-3xl p-6 max-w-xl mx-auto mt-8 space-y-3">
+          <h2 className="text-sm font-black uppercase tracking-wider text-rose-800">
+            Error al cargar la vista
+          </h2>
+          <p className="text-xs text-rose-700 font-mono">{this.state.error?.message || 'Error inesperado'}</p>
+          <button
+            onClick={() => { this.setState({ error: null }); this.props.onVolver?.(); }}
+            className="px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-bold"
+          >
+            Volver a Ventas
+          </button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
 }
 
 function AppInterna() {
   const { inquilino, usuario } = useApp();
   const [vistaActiva, setVistaActiva] = useState(null);
   const [sidebarAbierto, setSidebarAbierto] = useState(false);
+
+  const esAgenteMovilQr = new URLSearchParams(window.location.search).get('agente') === '1';
+  if (esAgenteMovilQr) {
+    return (
+      <VistaErrorBoundary key="agente-movil" onVolver={() => { window.location.href = '/'; }}>
+        <AgenteMovil />
+      </VistaErrorBoundary>
+    );
+  }
 
   if (!inquilino) {
     return <Login />;
@@ -91,6 +135,16 @@ function AppInterna() {
 
   const vista = vistaActiva || vistaDefault;
   const VistaActual = VISTAS[vista] ?? Dashboard;
+
+  if (vista === 'quiosco') {
+    return (
+      <div className="h-screen w-screen overflow-hidden bg-slate-950 font-sans">
+        <VistaErrorBoundary key={vista} onVolver={() => setVistaActiva('ventas')}>
+          <Quiosco onIrA={setVistaActiva} />
+        </VistaErrorBoundary>
+      </div>
+    );
+  }
 
   return (
     <div className="flex h-screen overflow-hidden bg-slate-50 font-sans relative">
@@ -130,7 +184,9 @@ function AppInterna() {
         </div>
 
         <div className="flex-1 overflow-y-auto p-4 md:p-8">
-          <VistaActual onIrA={setVistaActiva} />
+          <VistaErrorBoundary key={vista} onVolver={() => setVistaActiva('ventas')}>
+            <VistaActual onIrA={setVistaActiva} />
+          </VistaErrorBoundary>
         </div>
       </main>
     </div>

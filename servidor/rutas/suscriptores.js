@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { pool } from '../db.js';
-import { crearNuevoInquilino } from '../servicios/provisionamiento.js';
+import { crearNuevoInquilino, asegurarRestriccionIndustriaSuscriptores } from '../servicios/provisionamiento.js';
 import axios from 'axios';
 
 const router = Router();
@@ -14,7 +14,7 @@ router.get('/', async (req, res) => {
         id               UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
         rif              VARCHAR(20) UNIQUE NOT NULL,
         nombre_empresa   VARCHAR(255) NOT NULL,
-        industria        VARCHAR(50) NOT NULL CHECK (industria IN ('General','Farmacia','Restaurante','Bar','Ferreteria','Supermercado','Servicios','Hoteleria')),
+        industria        VARCHAR(50) NOT NULL CHECK (industria IN ('General','Tienda','Farmacia','Restaurante','Bar','Ferreteria','Panaderia','Supermercado','Servicios','Hoteleria')),
         modulos          JSONB       DEFAULT '["General"]'::jsonb,
         subdominio       VARCHAR(50) UNIQUE,
         activo           BOOLEAN     DEFAULT TRUE,
@@ -31,6 +31,7 @@ router.get('/', async (req, res) => {
         creado_el        TIMESTAMP   WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
       );
     `);
+    await asegurarRestriccionIndustriaSuscriptores();
 
     // Migraciones rápidas de columnas si la tabla ya existía de versiones previas
     await pool.query(`
@@ -70,7 +71,7 @@ router.post('/', async (req, res) => {
 
   try {
     const resultado = await crearNuevoInquilino(rif, nombre_empresa, industria, passwordDueño);
-    
+
     res.status(201).json({
       mensaje: `Empresa ${nombre_empresa} creada exitosamente`,
       schema: resultado.schema,
@@ -101,10 +102,10 @@ router.post('/handshake', async (req, res) => {
     if (tipo_emision === 'DIGITAL') {
       // 3.1. Handshake HTTPS para facturación digital (TFHKA/Novus)
       console.log(`[Handshake] Iniciando apretón de manos con API de facturación digital para ${rif}...`);
-      
+
       const endpoint = credenciales_api?.endpoint || 'https://api.novus.tfhka.com/v1/status';
       const token = credenciales_api?.token || 'DEMO_TOKEN_HANDSHAKE';
-      
+
       try {
         // En una aplicación real, se realizaría un request HTTPS con Axios.
         // Simulamos un handshake exitoso si es demo, o intentamos si es real.
@@ -146,13 +147,13 @@ router.post('/handshake', async (req, res) => {
       const client = await pool.connect();
       try {
         await client.query(`SET search_path TO ${schema}, public`);
-        
+
         // Registrar en puntos_venta
         const result = await client.query(`
           INSERT INTO puntos_venta (nombre_punto, serial_fiscal, modulo_asignado, sector_asignado, activo)
           VALUES ($1, $2, $3, $4, TRUE)
           RETURNING id
-        `, [`Caja Fiscal ${serial_maquina_fiscal.substring(0,6)}`, serial_maquina_fiscal, 'Tienda', 'Caja Principal']);
+        `, [`Caja Fiscal ${serial_maquina_fiscal.substring(0, 6)}`, serial_maquina_fiscal, 'Tienda', 'Caja Principal']);
 
         console.log(`[Handshake] Dispositivo fiscal registrado en la tabla puntos_venta con ID: ${result.rows[0].id}`);
 
@@ -301,7 +302,7 @@ router.post('/onboarding', async (req, res) => {
         const rifCli = cart.rif_contribuyente;
         const tipoOp = cart.tipo_operacion || 'Cobrar';
         const monto = parseFloat(cart.monto_original_usd || 0);
-        const venc = cart.fecha_vencimiento || new Date(Date.now() + 30*24*60*60*1000).toISOString().split('T')[0];
+        const venc = cart.fecha_vencimiento || new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
 
         if (!rifCli || isNaN(monto) || monto <= 0) continue;
 
@@ -365,7 +366,7 @@ router.put('/:rif', async (req, res) => {
 
     const fields = [];
     const values = [];
-    
+
     const allowedFields = [
       'nombre_empresa', 'subdominio', 'direccion_fiscal', 'telefono_principal',
       'email_fiscal', 'logo_url', 'tipo_contribuyente', 'porcentaje_retencion_iva',
@@ -400,10 +401,10 @@ router.put('/:rif', async (req, res) => {
           rol_usuario: userRol || 'Admin',
           accion: 'UPDATE',
           recurso: 'SUSCRIPTORES',
-          detalle: { 
-            campo: 'nombre_empresa', 
+          detalle: {
+            campo: 'nombre_empresa',
             valor_anterior: current.nombre_empresa,
-            valor_nuevo: req.body.nombre_empresa 
+            valor_nuevo: req.body.nombre_empresa
           }
         });
       } catch (err) {
